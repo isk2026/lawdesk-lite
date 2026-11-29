@@ -27,6 +27,7 @@ jobs:
           LAW_OC: ${{ secrets.LAW_OC }}
           LITE_DATA_DIR: ${{ runner.temp }}/lite-data
           PYTHONIOENCODING: utf-8
+          TZ: Asia/Seoul
         run: python tools/update_feed.py
       - uses: actions/upload-pages-artifact@v3
         with:
