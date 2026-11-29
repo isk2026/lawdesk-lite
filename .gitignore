@@ -1,0 +1,14 @@
+# ── 업무자료·개인설정은 절대 GitHub 에 올리지 않음 ──
+data/
+config/settings.json
+config/*.tmp
+*.sqlite3
+*.sqlite3-*
+# 로컬 피드 생성물 (Actions 가 Pages 로 배포)
+site/*.json
+site/index.html
+__pycache__/
+*.pyc
+.venv/
+.env
+.claude/settings.local.json

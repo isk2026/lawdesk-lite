@@ -1,0 +1,4 @@
+# 선택 패키지 (없어도 동작). 내부망은 외부망에서 pip download -r requirements-optional.txt -d wheels 후 반입
+pypdf      # PDF 텍스트 추출
+olefile    # HWP 5.0 텍스트 추출
+# anthropic  # LLM provider=claude 사용 시 (외부망 PC 전용)

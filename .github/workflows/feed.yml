@@ -1,0 +1,42 @@
+# 매일 07:00(KST) 공개 법령·판례 피드를 만들어 GitHub Pages 로 배포한다.
+# 필요: 저장소 Settings → Secrets → Actions 에 LAW_OC(법제처 Open API 인증ID) 등록,
+#       Settings → Pages → Source = "GitHub Actions".
+# LAW_OC 가 없으면 법령 '링크'만 있는 피드를 만든다. 회사 자료는 이 워크플로에 절대 포함되지 않는다.
+name: law-feed
+on:
+  schedule:
+    - cron: "0 22 * * *"   # UTC 22:00 = KST 07:00
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build feed
+        env:
+          LAW_OC: ${{ secrets.LAW_OC }}
+          LITE_DATA_DIR: ${{ runner.temp }}/lite-data
+          PYTHONIOENCODING: utf-8
+        run: python tools/update_feed.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,98 @@
+"""자체 점검 (외부 접속 없음, 임시 DB 사용): python tools/selftest.py
+예시 문서는 모두 가상(테스트용)이며 실제 사건이 아니다.
+"""
+import os
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+tmp = tempfile.mkdtemp(prefix="lite_test_")
+os.environ["LITE_DATA_DIR"] = tmp
+os.environ["LITE_MODE"] = "offline"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from lite import advise, db, export, ingest, lawdata, summarize  # noqa: E402
+
+DECISION = """서 울 중 앙 지 방 법 원
+결 정
+사 건 2099카합00001 입찰절차속행금지가처분
+채 권 자 가상건설 주식회사
+채 무 자 가상공사
+주 문
+1. 채권자의 신청을 기각한다.
+2. 소송비용은 채권자가 부담한다.
+이 유
+채권자는 적격심사에서 시공실적 평점이 잘못 산정되었다고 주장한다. 그러나 이 사건 공고문과 적격심사 세부기준은
+공동수급체 구성원의 실적을 지분율에 따라 인정하도록 정하고 있고, 채무자는 그 기준에 따라 평점을 산정하였다.
+따라서 채무자의 낙찰자 결정이 재량권을 일탈·남용하였다고 볼 수 없고, 피보전권리에 대한 소명이 부족하다.
+국가를 당사자로 하는 계약에 관한 법률 시행령 제42조의 취지에 비추어 보아도 같다.
+"""
+CRITERIA = """가상공사 공사 적격심사 세부기준
+제1조(목적) 이 기준은 공사 입찰의 적격심사에 필요한 사항을 정한다.
+제5조(심사항목 및 배점)
+1. 당해 공사 수행능력 30점
+ 가. 시공경험 15점 — 공동수급체는 구성원별 출자지분율에 따라 실적을 인정한다.
+ 나. 기술능력 5점
+ 다. 경영상태 10점
+2. 입찰가격 70점
+제6조(서류 보완) 심사서류의 보완은 통지일부터 7일 이내로 한다.
+"""
+COMPLAINT = """민원 내용
+저희 회사는 가상공사의 OO공사 입찰에 참가하였으나 적격심사에서 시공실적 점수가 낮게 산정되었습니다.
+공동수급 실적을 전부 인정하지 않은 것은 부당하므로 재심사를 요청합니다. 연락처 010-1234-5678
+요청사항
+적격심사 재심사 및 심사표 공개
+"""
+
+
+def check(cond, msg):
+    print(("OK  " if cond else "FAIL") + " " + msg)
+    if not cond:
+        check.failed = True
+
+
+check.failed = False
+
+r1 = ingest.ingest("가상결정.txt", DECISION.encode("utf-8"), "가처분결정")
+s = r1["summary"]
+check(r1["ok"] and "2099카합00001" in s["case_nos"], "결정문 사건번호 추출 %s" % s["case_nos"])
+check(s["result"] == "기각", "결정 결과 = %s" % s["result"])
+check([p["name"] for p in s["parties"]] == ["가상건설 주식회사", "가상공사"], "당사자 추출 %s" % s["parties"])
+check("적격심사" in s["issues"], "쟁점 분류 %s" % s["issues"])
+check(any("시행령" in a["law"] and a["article"] == "제42조" for a in s["articles"]), "인용조문 %s" % s["articles"])
+
+r2 = ingest.ingest("세부기준.txt", CRITERIA.encode("utf-8"), "적격심사기준")
+check(len(r2["summary"]["criteria_items"]) >= 4, "심사항목·배점 추출 %d건" % len(r2["summary"]["criteria_items"]))
+check(ingest.ingest("세부기준.txt", CRITERIA.encode("utf-8"))["duplicate"], "중복 업로드 감지")
+
+cid = db.save_case({"title": "가상건설 적격심사 이의 민원", "kind": "민원", "due_date": "2099-01-10"})
+r3 = ingest.ingest("민원.txt", COMPLAINT.encode("utf-8"), "", cid)
+check(r3["category"] == "민원", "민원 자동 분류 = %s" % r3["category"])
+check("휴대전화" in r3["masked"] and "010-1234-5678" not in db.get_doc(r3["doc_id"])["text"], "개인정보 마스킹")
+
+hits = db.search("공동수급 실적")
+check(len(hits) >= 2, "통합검색 %d건" % len(hits))
+check(db.search("적 격 심 사"), "띄어쓰기 무관 검색")
+
+db.upsert_law_article("국가를 당사자로 하는 계약에 관한 법률 시행령", "42", "국고의 부담이 되는 경쟁입찰에서의 낙찰자 결정",
+                      "(테스트용 가상 조문) 적격심사 관련 내용", source="test")
+adv = advise.build(cid)
+body = adv["body"]
+check("세부기준" in body and "가상결정" in body, "자문 초안에 기준·판례 근거 매칭")
+check("시행령" in body, "자문 초안에 법령 근거")
+check("## 6. 대응방안" in body and "[ ]" in body, "대응방안 체크리스트")
+check(db.get_case(cid)["status"] == "검토중", "건 상태 자동 변경")
+check(any(h["type"] == "advice" for h in db.search("재심사", kinds=["자문"])), "자문 DB 축적·재검색")
+
+p = export.export_advice(adv["advice_id"], "docx")
+check(zipfile.is_zipfile(p) and "word/document.xml" in zipfile.ZipFile(p).namelist(), "Word 내보내기 %s" % p.name)
+check(export.backup().exists(), "DB 백업")
+
+feed = lawdata.build_feed(None)
+check(len(feed["items"]) >= 10 and feed["items"][0]["link"].startswith("https://www.law.go.kr/"), "링크 피드 생성(오프라인)")
+check(lawdata.import_feed(feed) >= 10, "피드 반입")
+check(any(h.startswith("제5조") for h, _ in summarize.chunk(CRITERIA, "적격심사기준")), "조 단위 분할")
+
+print("\n결과:", "실패 있음" if check.failed else "모두 통과", "(임시 DB: %s)" % tmp)
+sys.exit(1 if check.failed else 0)

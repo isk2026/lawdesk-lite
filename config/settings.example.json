@@ -1,0 +1,21 @@
+{
+  "_comment": "이 파일을 settings.json 으로 복사(또는 python tools/setup.py 실행). settings.json 은 PC별 설정이며 git 에 올라가지 않습니다.",
+  "org_name": "OO공사 계약부",
+  "host": "127.0.0.1",
+  "port": 8770,
+  "_mode": "offline=내부망(외부 접속 일절 없음, 파일 반입) / online=외부망 / auto=법제처 접속되면 online(내부망 PC 비권장)",
+  "mode": "offline",
+  "law_oc": "",
+  "_feed_base_url": "GitHub Pages 주소. 예: https://<계정>.github.io/<저장소>  (feed.json, laws.json 을 받아옴)",
+  "feed_base_url": "",
+  "llm": {
+    "_comment": "provider: none(기본) / internal(사내 OpenAI 호환 LLM) / claude(외부망 PC 전용, allow_external=true 필요, pip install anthropic, ANTHROPIC_API_KEY)",
+    "provider": "none",
+    "allow_external": false,
+    "endpoint": "http://10.0.0.10:8000/v1/chat/completions",
+    "model": "",
+    "api_key": "",
+    "effort": "medium",
+    "timeout": 120
+  }
+}

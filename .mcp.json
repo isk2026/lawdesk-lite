@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "lawdesk-lite": {
+      "command": "python",
+      "args": ["tools/mcp_server.py"],
+      "env": {
+        "LAW_OC": "${LAW_OC:-}",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}
