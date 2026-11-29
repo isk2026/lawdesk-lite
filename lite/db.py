@@ -11,6 +11,7 @@
 """
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 from datetime import datetime
@@ -64,6 +65,10 @@ def conn():
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
         _migrate(_conn)
+        try:
+            fix_links()
+        except Exception:  # noqa — 링크 보정 실패는 무시
+            pass
     return _conn
 
 
@@ -291,11 +296,33 @@ def save_feed(items):
     for it in items:
         with _lock:
             cur = conn().execute(
-                "INSERT OR IGNORE INTO feed(kind, title, date, link, meta, fetched) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO feed(kind, title, date, link, meta, fetched) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(kind, title, date) DO UPDATE SET link=excluded.link, meta=excluded.meta, fetched=excluded.fetched",
                 (it.get("kind", ""), it.get("title", ""), it.get("date", ""), it.get("link", ""),
                  json.dumps(it.get("meta", {}), ensure_ascii=False), now()))
             conn().commit()
             n += cur.rowcount
+    return n
+
+
+def fix_links():
+    """예전에 저장된 DRF 주소(OC 필요)를 공개 화면 주소로 바꾼다."""
+    from .lawapi import public_link
+    n = 0
+    for r in q("SELECT id, kind, title, link, meta FROM feed WHERE link LIKE '%/DRF/%'"):
+        m = re.search(r"[?&](?:ID|MST)=(\d+)", r["link"])
+        tgt = re.search(r"target=(\w+)", r["link"])
+        new = ""
+        if r["kind"] == "법령":
+            new = public_link("law", name=r["title"])
+        elif m and tgt:
+            new = public_link(tgt.group(1), m.group(1))
+        if new:
+            run("UPDATE feed SET link=? WHERE id=?", (new, r["id"]))
+            n += 1
+    for r in q("SELECT DISTINCT law FROM laws WHERE link LIKE '%/DRF/%'"):
+        run("UPDATE laws SET link=? WHERE law=?", (public_link("law", name=r["law"]), r["law"]))
+        n += 1
     return n
 
 

@@ -40,6 +40,17 @@ def clean_link(link):
     return ("https://www.law.go.kr" + link) if link.startswith("/") else link
 
 
+def public_link(target, src_id="", name=""):
+    """누구나 열 수 있는 국가법령정보센터 화면 주소. (DRF 주소는 OC 인증이 필요해 브라우저에서 '사용자 인증 실패')"""
+    q = urllib.parse.quote
+    if target == "law" and name:
+        return "https://www.law.go.kr/" + q("법령/" + name.replace(" ", ""))  # 항상 현행 법령으로 연결
+    pages = {"admrul": "admRulInfoP.do?admRulSeq=", "prec": "precInfoP.do?precSeq=", "expc": "expcInfoP.do?expcSeq="}
+    if target in pages and src_id:
+        return "https://www.law.go.kr/LSW/" + pages[target] + q(str(src_id))
+    return ""
+
+
 def pick(results, name):
     """정식 명칭 일치(접두어·공백·가운뎃점 무시). 같은 이름이 여럿이면 최신 시행일."""
     exact = [r for r in results if norm_name(r["name"]) == norm_name(name)]
@@ -152,9 +163,9 @@ class LawClient:
                 "ministry": self._g(it, "소관부처명", "소관부처"),
                 "promulgated": self._g(it, "공포일자", "발령일자"),
                 "effective": self._g(it, "시행일자"),
-                "link": clean_link(self._g(it, "법령상세링크", "행정규칙상세링크")),
                 "target": target,
             })
+            out[-1]["link"] = public_link(target, out[-1]["mst"], out[-1]["name"])
         return out
 
     def get_law(self, mst=None, law_id=None, target="law"):
@@ -263,9 +274,10 @@ class LawClient:
                 "court": self._g(it, "법원명", "회신기관명", "재결청", "재결기관"),
                 "decided": self._g(it, "선고일자", "회신일자", "의결일자", "종국일자"),
                 "case_type": self._g(it, "사건종류명", "판결유형"),
-                "link": clean_link(self._g(it, "판례상세링크", "법령해석례상세링크", "행정심판례상세링크", "행정심판재결례상세링크")),
                 "target": target, "kind": KIND_BY_TARGET.get(target, target),
             })
+            out[-1]["link"] = public_link(target, out[-1]["src_id"]) or clean_link(
+                self._g(it, "판례상세링크", "법령해석례상세링크", "행정심판례상세링크", "행정심판재결례상세링크"))
         return out
 
     def search_case_no(self, case_no):
@@ -290,7 +302,7 @@ class LawClient:
             "ref_articles": self._g(d, "참조조문"),
             "full_text": self._g(d, "판례내용", "이유", "전문"),
             "source": "법제처",
-            "link": "https://www.law.go.kr/DRF/lawService.do?target=%s&ID=%s&type=HTML" % (target, src_id),
+            "link": public_link(target, src_id),
         }
 
 

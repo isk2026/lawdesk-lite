@@ -37,7 +37,8 @@ def build_feed(client=None, days=120):
                     item["date"] = norm_date(hit.get("effective") or hit.get("promulgated"))
                     item["meta"] = {"공포일": norm_date(hit.get("promulgated")), "시행일": norm_date(hit.get("effective")),
                                     "소관": hit.get("ministry", ""), "구분": hit.get("kind", "")}
-                    item["link"] = hit.get("link") or item["link"]
+                    if target == "admrul" and hit.get("link"):  # 행정규칙은 일련번호 화면이 정확
+                        item["link"] = hit["link"]
             except LawApiError as e:
                 errors.append("%s: %s" % (name, e))
         items.append(item)
@@ -76,7 +77,8 @@ def build_laws_bundle(client):
                 continue
             law, arts = client.get_law(mst=hit["mst"], law_id=hit["law_id"], target=target)
             out["laws"].append({"name": law["name"] or hit["name"], "effective": norm_date(law["effective"]),
-                                "link": hit.get("link") or law_link(name), "articles": arts})
+                                "link": hit.get("link") or (law_link(name) if target == "law" else admrul_link(name)),
+                                "articles": arts})
         except LawApiError as e:
             out["errors"].append("%s: %s" % (name, e))
     return out

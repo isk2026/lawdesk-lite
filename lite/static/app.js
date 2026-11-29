@@ -7,7 +7,9 @@ let CUR = {case: null, advice: null};
 async function api(path, method = "GET", body) {
   const opt = {method, headers: {"X-Requested-With": "lite"}};
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  const r = await fetch(path, opt);
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (e) { throw new Error("서버에 연결할 수 없습니다 — run.bat 검은 창이 켜져 있는지 확인하세요"); }
   const j = await r.json().catch(() => ({error: "응답 오류"}));
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
@@ -366,9 +368,12 @@ async function settings() {
       gemini_urls: {"Gemini": $("#s_gem").value.trim(), "Google AI 모드": $("#s_aim").value.trim()}});
     toast("저장했습니다"); settings();
   };
-  const busy = async (btn, fn) => { btn.disabled = true; $("#dl").textContent = "처리 중…"; try { $("#dl").textContent = JSON.stringify(await fn()); } catch (e) { $("#dl").textContent = "실패: " + e.message; } btn.disabled = false; };
+  const fmt = r => [r.laws !== undefined && `법령 조문 ${r.laws}개 저장`, r.feed !== undefined && `피드 ${r.feed}건 갱신`, r.path && `백업: ${r.path}`,
+    ...(r.errors || []).map(x => "⚠ " + x), r.laws_error && "⚠ laws.json: " + r.laws_error].filter(Boolean).join(" · ") || "완료";
+  const busy = async (btn, fn, msg) => { btn.disabled = true; $("#dl").innerHTML = `<b>${msg || "처리 중…"}</b>`;
+    try { $("#dl").textContent = "✓ " + fmt(await fn()); setTimeout(settings, 2500); } catch (e) { $("#dl").innerHTML = `<span style="color:var(--bad)">실패: ${esc(e.message)}</span>`; } btn.disabled = false; };
   $("#pull").onclick = e => busy(e.target, () => api("/api/feed/pull", "POST", {}));
-  $("#lf").onclick = e => busy(e.target, () => api("/api/laws/fetch", "POST", {with_feed: true}));
+  $("#lf").onclick = e => busy(e.target, () => api("/api/laws/fetch", "POST", {with_feed: true}), "법제처에서 국가계약법령·판례를 받는 중… (30초~1분)");
   $("#bk").onclick = e => busy(e.target, () => api("/api/backup", "POST", {}));
 }
 
