@@ -102,19 +102,30 @@ c2 = db.get_case(cid2)
 check(len(c2["related"]) == 2 and len(c2["docs"]) == 1, "관련문서 2건 연결, 사건자료 1건")
 adv2 = advise.build(cid2)
 check("공고문" in adv2["body"], "이 건의 관련문서를 근거로 우선 사용")
-prompt = db.get_case(cid2)["ai_prompt"]
-check(prompt and "가상건설 주식회사" not in prompt and "채권자A" in prompt, "Gemini 프롬프트 가명처리")
-db.save_case({"ai_answer": "검토의견: 신청은 이유 없음(테스트)"}, cid2)
+prompt = advise.simple_prompt(cid2)
+check("가상건설 주식회사" not in prompt and "공고문" in prompt and "세부기준" in prompt and len(prompt) < 1500,
+      "간단 프롬프트(가명처리·자료 목록) %d자" % len(prompt))
+mname, mdata = advise.materials(cid2)
+mtext = mdata.decode("utf-8-sig")
+check(mname.endswith(".txt") and "[자료 3]" in mtext and "가상건설 주식회사" not in mtext and "채권자A" in mtext and "시공경험" in mtext,
+      "Gemini 첨부 자료 파일(마스킹·가명처리) %s" % mname)
+db.save_case({"ai_log": [{"at": "2099-01-01 10:00", "q": prompt, "a": "1차 답변: 신청은 이유 없음(테스트)"},
+                         {"at": "2099-01-01 10:05", "q": "추가 질문", "a": "2차 답변: 불수용 권고(테스트)"}],
+              "response": "최종 대응방안: 공동수급 실적 지분율 인정은 세부기준에 따른 것으로 불수용 회신(테스트)"}, cid2)
+check(db.get_case(cid2)["ai_answer"].startswith("2차"), "마지막 Gemini 답변 = 대표 검토의견")
+check(any(h.get("case_id") == cid2 for h in db.search("지분율 인정 불수용", kinds=["자문"])), "최종 대응방안 검색 색인")
 name, data = advise.case_workbook(cid2)
 sheets = dict(xlsx.read(data))
-check(name.endswith(".xlsx") and list(sheets)[:4] == ["개요", "1_사건자료", "2_관련문서", "3_대응방안"], "엑셀 시트 구성 %s" % list(sheets))
-check(any("이유 없음" in str(r) for r in sheets["3_대응방안"]), "엑셀에 Gemini 답변 포함")
+check(name.endswith(".xlsx") and list(sheets)[:5] == ["개요", "1_사건자료", "2_관련문서", "3_대응방안", "4_Gemini대화"],
+      "엑셀 시트 구성 %s" % list(sheets))
+check(sheets["3_대응방안"][1][0] == "최종 대응방안" and "불수용 회신" in sheets["3_대응방안"][1][1], "엑셀에 최종 대응방안")
+check(len(sheets["4_Gemini대화"]) == 3 and "2차 답변" in str(sheets["4_Gemini대화"]), "엑셀에 Gemini 대화 2회")
 cid3 = db.save_case({"title": "다음 건"})
 r4 = ingest.ingest(name, data, "", cid3, role="관련")
 check(r4["category"] == "사례DB", "사례DB 엑셀 재업로드 인식 = %s" % r4["category"])
-check(db.search("이유 없음", kinds=["사례DB"]), "사례DB 내용 검색")
-docx = export.export_advice(adv2["advice_id"], "docx")
-check("Gemini" in zipfile.ZipFile(docx).read("word/document.xml").decode("utf-8"), "Word 에 Gemini 검토의견 포함")
+check(db.search("불수용 회신", kinds=["사례DB"]), "사례DB 내용 검색")
+rep = export.case_report(cid2)
+check("2차 답변" in zipfile.ZipFile(rep).read("word/document.xml").decode("utf-8"), "Word 검토기록에 대화 포함")
 
 feed = lawdata.build_feed(None)
 check(len(feed["items"]) >= 10 and feed["items"][0]["link"].startswith("https://www.law.go.kr/"), "링크 피드 생성(오프라인)")

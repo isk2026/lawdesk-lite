@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS cases(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT DEFAULT '민원', status TEXT DEFAULT '접수',
   party TEXT DEFAULT '', case_no TEXT DEFAULT '', court TEXT DEFAULT '', due_date TEXT DEFAULT '',
   memo TEXT DEFAULT '', issues TEXT DEFAULT '[]', ai_prompt TEXT DEFAULT '', ai_answer TEXT DEFAULT '',
-  created TEXT, updated TEXT);
+  ai_log TEXT DEFAULT '[]', response TEXT DEFAULT '', created TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS docs(
   id INTEGER PRIMARY KEY, case_id INTEGER REFERENCES cases(id) ON DELETE SET NULL,
   category TEXT NOT NULL, role TEXT DEFAULT '사건', title TEXT, filename TEXT, path TEXT, sha256 TEXT UNIQUE,
@@ -75,7 +75,8 @@ def conn():
 def _migrate(c):
     """구버전 DB 에 새 컬럼 추가."""
     have = {t: {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)} for t in ("cases", "docs")}
-    for t, col, ddl in (("cases", "ai_prompt", "TEXT DEFAULT ''"), ("cases", "ai_answer", "TEXT DEFAULT ''"),
+    for t, col, ddl in (("cases", "ai_prompt", "TEXT DEFAULT ''"), ("cases", "ai_answer", "TEXT DEFAULT ''"), ("cases", "ai_log", "TEXT DEFAULT '[]'"),
+                        ("cases", "response", "TEXT DEFAULT ''"),
                         ("docs", "role", "TEXT DEFAULT '사건'")):
         if col not in have[t]:
             c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (t, col, ddl))
@@ -120,17 +121,22 @@ def _unindex(prefix_refs):
 
 # ------------------------------------------------------------------ 건(case)
 CASE_FIELDS = ("title", "kind", "status", "party", "case_no", "court", "due_date", "memo", "issues", "ai_prompt",
-               "ai_answer")
+               "ai_answer", "ai_log", "response")
 
 
 def save_case(data, case_id=None):
     vals = {k: data[k] for k in CASE_FIELDS if k in data}
-    if "issues" in vals and not isinstance(vals["issues"], str):
-        vals["issues"] = json.dumps(vals["issues"], ensure_ascii=False)
+    for k in ("issues", "ai_log"):
+        if k in vals and not isinstance(vals[k], str):
+            vals[k] = json.dumps(vals[k], ensure_ascii=False)
+    if "ai_log" in data and isinstance(data["ai_log"], list):  # 마지막 Gemini 답변 = 대표 검토의견
+        vals["ai_answer"] = (data["ai_log"][-1].get("a", "") if data["ai_log"] else "")
     if case_id:
         if vals:
             sets = ", ".join("%s=?" % k for k in vals)
             run("UPDATE cases SET %s, updated=? WHERE id=?" % sets, (*vals.values(), now(), case_id))
+        if "response" in vals or "title" in vals:
+            _index_response(case_id)
         return case_id
     vals.setdefault("title", "새 건")
     cols = ", ".join(vals) + ", created, updated"
@@ -138,11 +144,21 @@ def save_case(data, case_id=None):
                (*vals.values(), now(), now()))
 
 
+def _index_response(case_id):
+    """최종 대응방안은 다음 건의 '과거 자문'으로 검색되도록 색인."""
+    c = one("SELECT title, response FROM cases WHERE id=?", (case_id,))
+    if c and (c["response"] or "").strip():
+        _index("자문", "resp:%d" % case_id, c["title"] + " 최종 대응방안", c["response"])
+    else:
+        _unindex(["resp:%d" % case_id])
+
+
 def get_case(case_id):
     c = one("SELECT * FROM cases WHERE id=?", (case_id,))
     if not c:
         return None
     c["issues"] = json.loads(c.get("issues") or "[]")
+    c["ai_log"] = json.loads(c.get("ai_log") or "[]")
     c["docs"] = q("SELECT id, category, role, title, filename, summary, masked, created FROM docs WHERE case_id=? "
                   "ORDER BY id", (case_id,))
     for d in c["docs"]:
@@ -168,6 +184,7 @@ def delete_case(case_id):
         delete_doc(d["id"])
     for a in q("SELECT id FROM advices WHERE case_id=?", (case_id,)):
         _unindex(["adv:%d" % a["id"]])
+    _unindex(["resp:%d" % case_id])
     run("DELETE FROM cases WHERE id=?", (case_id,))
 
 
@@ -350,6 +367,12 @@ def _resolve(ref):
         if r:
             r.update(type="law", label="법령", title="%s 제%s조" % (r["law"], r["article_no"])
                      if not r["article_no"].startswith(("별표", "본문")) else "%s %s" % (r["law"], r["article_no"]))
+        return r
+    if typ == "resp":
+        r = one("SELECT id AS case_id, title, response AS body FROM cases WHERE id=?", (rid,))
+        if r:
+            r.update(type="advice", label="대응방안", heading="최종 대응방안", advice_id="r%d" % rid,
+                     title=r["title"] + " — 최종 대응방안")
         return r
     if typ == "adv":
         r = one("SELECT id AS advice_id, case_id, title, body FROM advices WHERE id=?", (rid,))

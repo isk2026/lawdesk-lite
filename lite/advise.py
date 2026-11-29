@@ -116,10 +116,8 @@ def build(case_id, use_llm=False, online_lookup=True):
     slim = {k: [{kk: vv for kk, vv in x.items() if kk in ("title", "heading", "doc_id", "link", "category", "date")}
                 for x in v] for k, v in basis.items()}
     adv_id = db.save_advice(case_id, title, body, slim, "규칙기반")
-    upd = {"ai_prompt": gemini_prompt(case, docs, s, basis)}
     if case["status"] == "접수":
-        upd["status"] = "검토중"
-    db.save_case(upd, case_id)
+        db.save_case({"status": "검토중"}, case_id)
     return {"advice_id": adv_id, "title": title, "body": body, "basis": slim, "log": log}
 
 
@@ -209,27 +207,53 @@ def _anonymize(text, parties):
     return text
 
 
-def gemini_prompt(case, docs, s, basis):
-    parties = [p for d in docs for p in d["summary"].get("parties", [])]
+# ------------------------------------------------------------------ 간단 프롬프트 + Gemini 첨부 자료 파일
+def _parties(case, docs):
+    ps = [p for d in docs for p in (d.get("summary") or {}).get("parties", [])]
     if case.get("party"):
-        parties.append({"role": "상대방", "name": case["party"]})
-    parts = ["당신은 공기업 계약부서의 법무 검토 보조자입니다. 아래 [자료]만 근거로 검토의견을 작성하세요.",
-             "규칙: 자료에 없는 조문 번호·사건번호·사실은 만들지 말 것. 근거가 부족하면 '추가 확인 필요'로 표시. 한국어, 1,500자 이내.",
-             "형식: 1) 사실관계 2) 쟁점별 판단(근거: 기준 조항·법령·판례 표시) 3) 결론(수용/일부수용/불수용) 4) 리스크와 대응 권고",
-             "", "[자료]", "■ 건: %s / 구분: %s / 쟁점: %s" % (case["title"], case.get("kind"), ", ".join(s.get("issues", [])))]
+        ps.append({"role": "상대방", "name": case["party"]})
+    return ps
+
+
+def _all_docs(case):
+    return ([("사건자료", db.get_doc(d["id"])) for d in case["docs"]] +
+            [("관련문서", db.get_doc(d["id"])) for d in case["related"]])
+
+
+def simple_prompt(case_id):
+    """Gemini 대화창에 붙여넣을 짧은 프롬프트. 자료 본문은 '첨부 자료 파일'로 따로 올린다."""
+    case = db.get_case(case_id)
+    if not case:
+        raise ValueError("건이 없습니다")
+    items = _all_docs(case)
+    L = ["너는 공기업 계약부서의 법무 검토를 돕는 조력자야. 첨부한 파일의 자료만 근거로 검토해줘.", "",
+         "[건] %s (%s)%s" % (case["title"], case["kind"], " / 기한 %s" % case["due_date"] if case.get("due_date") else ""),
+         "[첨부 자료] 파일 1개에 아래 자료가 순서대로 들어 있어"]
+    L += ["%d. %s · %s · %s" % (i, role, d["category"], d["title"]) for i, (role, d) in enumerate(items, 1)] or ["(자료 없음)"]
     if case.get("memo"):
-        parts += ["■ 담당자 메모", case["memo"]]
-    for d in docs:
-        parts += ["■ 사건자료(%s)" % d["category"], summarize.summary_text(d["summary"])]
-    for c in basis["criteria"][:6]:
-        parts += ["■ 회사기준 [%s] %s" % (c["title"], c.get("heading", "")), _clip(c["body"], 700)]
-    for a in basis["laws"][:6]:
-        parts += ["■ 법령 %s %s" % (a["title"], a.get("heading", "")), _clip(a["body"], 700)]
-    for p in basis["precedents"][:5]:
-        parts += ["■ 판례·결정 %s" % p["title"], _clip(p["body"], 700)]
-    for p in basis["past"][:3]:
-        parts += ["■ 과거 사례 %s" % p["title"], _clip(p["body"], 400)]
-    return _anonymize("\n".join(parts), parties)
+        L += ["[담당자 메모] " + case["memo"].strip()]
+    L += ["", "[요청]",
+          "1) 사건자료(민원·소장 등)의 주장과 요구사항을 요약해줘",
+          "2) 관련문서(입찰공고문·적격심사기준·판례 등)에 비추어 쟁점별로 검토해줘 — 근거가 된 자료 번호와 조항을 표시",
+          "3) 결론(수용 / 일부 수용 / 불수용)과 회신·대응 방안을 제시해줘",
+          "자료에 없는 조문 번호·판례·사실은 만들지 말고 '추가 확인 필요'로 표시해줘. 한국어로 답해줘."]
+    return _anonymize("\n".join(L), _parties(case, [d for _, d in items]))
+
+
+def materials(case_id):
+    """Gemini 대화창에 올릴 첨부 파일(.txt): 사건자료·관련문서 본문(개인정보 마스킹 + 당사자 가명처리)."""
+    case = db.get_case(case_id)
+    if not case:
+        raise ValueError("건이 없습니다")
+    items = _all_docs(case)
+    if not items:
+        raise ValueError("①·②단계에 올린 자료가 없습니다")
+    L = ["[%s] Gemini 검토용 자료 — 개인정보 마스킹·당사자 가명처리본 (%s)" % (case["title"], date.today().isoformat()), ""]
+    for i, (role, d) in enumerate(items, 1):
+        L += ["=" * 60, "[자료 %d] %s · %s · %s" % (i, role, d["category"], d["title"]), "=" * 60, d["text"].strip(), ""]
+    text = _anonymize("\n".join(L), _parties(case, [d for _, d in items]))
+    name = re.sub(r'[\\/:*?"<>|\s]+', "_", "%s_Gemini첨부자료" % case["title"])[:80] + ".txt"
+    return name, ("\ufeff" + text).encode("utf-8")
 
 
 # ------------------------------------------------------------------ 엑셀 사례DB (1건 = 1파일, 단계별 시트)
@@ -254,24 +278,29 @@ def case_workbook(case_id):
     docs = case_docs(case)
     related = [db.get_doc(d["id"]) for d in case["related"]]
     adv = db.get_advice(case["advices"][0]["id"]) if case["advices"] else None
+    if not docs and not related and not case.get("ai_log") and not case.get("response"):
+        raise ValueError("저장할 내용이 없습니다 — ①·②단계 자료나 Gemini 대화 기록을 먼저 넣으세요")
     overview = [["항목", "내용"],
                 ["건명", case["title"]], ["구분", case["kind"]], ["상태", case["status"]],
                 ["상대방", case["party"]], ["법원·사건번호", ("%s %s" % (case["court"], case["case_no"])).strip()],
                 ["기한", case["due_date"]], ["쟁점", ", ".join(case["issues"])], ["메모", case["memo"]],
                 ["사건자료", "%d건" % len(docs)], ["관련문서", "%d건" % len(related)],
+                ["Gemini 대화", "%d회" % len(case.get("ai_log") or [])],
                 ["저장일", date.today().isoformat()]]
-    step3 = [["구분", "내용"]]
+    step3 = [["구분", "내용"], ["최종 대응방안", case.get("response") or "(미작성)"]]
     if adv:
         for sec in re.split(r"\n(?=## )", adv["body"]):
             lines = sec.strip().splitlines()
             if lines:
                 step3.append([lines[0].lstrip("# ").strip(), "\n".join(lines[1:]).strip()])
-    step3.append(["Gemini 검토의견", case.get("ai_answer") or "(없음)"])
-    step3.append(["Gemini 프롬프트(가명처리본)", case.get("ai_prompt") or ""])
+    if adv:  # 자동 초안은 참고용으로 뒤에
+        step3[2:] = [["(참고 초안) " + r[0], r[1]] for r in step3[2:]]
+    talk = [["순번", "일시", "질문(프롬프트)", "Gemini 답변"]] + [[i, x.get("at", ""), x.get("q", ""), x.get("a", "")]
+                                                         for i, x in enumerate(case.get("ai_log") or [], 1)]
     sheets = [("개요", overview), ("1_사건자료", _sum_rows(docs)), ("2_관련문서", _sum_rows(related)),
-              ("3_대응방안", step3),
+              ("3_대응방안", step3), ("4_Gemini대화", talk),
               ("_meta", [["key", "value"], ["format", "lawdesk-lite-casedb"], ["version", "1"], ["case_id", case_id]])]
     w = [14, 40, 16, 16, 24, 10, 20, 30, 60, 60]
-    data = xlsx.write(sheets, {"개요": [18, 90], "3_대응방안": [24, 110], "1_사건자료": w, "2_관련문서": w})
+    data = xlsx.write(sheets, {"개요": [18, 90], "3_대응방안": [24, 110], "4_Gemini대화": [6, 17, 60, 90], "1_사건자료": w, "2_관련문서": w})
     name = re.sub(r'[\\/:*?"<>|\s]+', "_", "%s_%s" % (case["title"], date.today().strftime("%Y%m%d")))[:80] + ".xlsx"
     return name, data

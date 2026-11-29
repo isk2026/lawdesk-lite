@@ -81,6 +81,7 @@ const Engine = (() => {
     for (const c of S.chunks) { const d = docs.get(c.doc_id); if (d) out.push({kind: d.category, ref: "chunk:" + c.id, title: d.title + " " + c.heading, body: c.body}); }
     for (const l of S.laws) out.push({kind: "법령", ref: "law:" + l.id, title: `${l.law} 제${l.article_no}조 ${l.title}`, body: l.content});
     for (const a of S.advices) out.push({kind: "자문", ref: "adv:" + a.id, title: a.title, body: a.body});
+    for (const c of S.cases) if ((c.response || "").trim()) out.push({kind: "자문", ref: "resp:" + c.id, title: c.title + " 최종 대응방안", body: c.response});
     return out;
   }
   function buildIndex() {
@@ -133,6 +134,7 @@ const Engine = (() => {
       return {law_id: l.id, law: l.law, article_no: l.article_no, heading: l.title, body: l.content, effective: l.effective, link: l.link, type: "law", label: "법령",
         title: /^(별표|본문)/.test(l.article_no) ? `${l.law} ${l.article_no}` : `${l.law} 제${l.article_no}조`};
     }
+    if (typ === "resp") { const c = byId(S.cases, id); return c ? {advice_id: "r" + c.id, case_id: c.id, title: c.title + " — 최종 대응방안", body: c.response || "", type: "advice", label: "대응방안", heading: "최종 대응방안"} : null; }
     if (typ === "adv") { const a = byId(S.advices, id); return a ? {advice_id: a.id, case_id: a.case_id, title: a.title, body: a.body, type: "advice", label: "자문", heading: ""} : null; }
     return null;
   }
@@ -485,9 +487,11 @@ const Engine = (() => {
 
   // ================================================================ DB 조작
   function saveCase(data, id) {
-    const F = ["title", "kind", "status", "party", "case_no", "court", "due_date", "memo", "issues", "ai_prompt", "ai_answer"];
+    const F = ["title", "kind", "status", "party", "case_no", "court", "due_date", "memo", "issues", "ai_prompt", "ai_answer", "ai_log", "response"];
+    if (Array.isArray(data.ai_log)) data = {...data, ai_answer: data.ai_log.length ? data.ai_log[data.ai_log.length - 1].a || "" : ""};
+    if ("response" in data || "title" in data) dirtyIndex = true;
     if (id) { const c = byId(S.cases, id); if (!c) throw new UserError("건이 없습니다"); for (const k of F) if (k in data) c[k] = data[k]; c.updated = now(); return c.id; }
-    const c = {id: nextId("case"), title: "새 건", kind: "민원", status: "접수", party: "", case_no: "", court: "", due_date: "", memo: "", issues: [], ai_prompt: "", ai_answer: "", created: now(), updated: now()};
+    const c = {id: nextId("case"), title: "새 건", kind: "민원", status: "접수", party: "", case_no: "", court: "", due_date: "", memo: "", issues: [], ai_prompt: "", ai_answer: "", ai_log: [], response: "", created: now(), updated: now()};
     for (const k of F) if (k in data) c[k] = data[k];
     S.cases.push(c); return c.id;
   }
@@ -495,7 +499,7 @@ const Engine = (() => {
   function relatedDocs(cid) { return S.links.filter(l => l.case_id === cid).map(l => byId(S.docs, l.doc_id)).filter(Boolean).map(docLite); }
   function getCase(id) {
     const c = byId(S.cases, id); if (!c) return null;
-    return {...c, issues: [...(c.issues || [])], docs: S.docs.filter(d => d.case_id === c.id).map(docLite), related: relatedDocs(c.id),
+    return {...c, issues: [...(c.issues || [])], ai_log: [...(c.ai_log || [])], response: c.response || "", docs: S.docs.filter(d => d.case_id === c.id).map(docLite), related: relatedDocs(c.id),
       advices: S.advices.filter(a => a.case_id === c.id).sort((a, b) => b.id - a.id).map(a => ({id: a.id, title: a.title, engine: a.engine, created: a.created}))};
   }
   function listCases() {
@@ -683,21 +687,6 @@ const Engine = (() => {
     for (const lab of new Set(Object.values(labels))) text = text.replace(new RegExp(reEsc(lab.replace(/[A-J]$/, "")) + "\\s+" + reEsc(lab), "g"), lab);
     return text;
   }
-  function geminiPrompt(c, docs, s, B) {
-    const parties = docs.flatMap(d => d.summary.parties || []);
-    if (c.party) parties.push({role: "상대방", name: c.party});
-    const P = ["당신은 공기업 계약부서의 법무 검토 보조자입니다. 아래 [자료]만 근거로 검토의견을 작성하세요.",
-      "규칙: 자료에 없는 조문 번호·사건번호·사실은 만들지 말 것. 근거가 부족하면 '추가 확인 필요'로 표시. 한국어, 1,500자 이내.",
-      "형식: 1) 사실관계 2) 쟁점별 판단(근거: 기준 조항·법령·판례 표시) 3) 결론(수용/일부수용/불수용) 4) 리스크와 대응 권고", "", "[자료]",
-      `■ 건: ${c.title} / 구분: ${c.kind} / 쟁점: ${(s.issues || []).join(", ")}`];
-    if (c.memo) P.push("■ 담당자 메모", c.memo);
-    for (const d of docs) P.push(`■ 사건자료(${d.category})`, summaryText(d.summary));
-    for (const x of B.criteria.slice(0, 6)) P.push(`■ 회사기준 [${x.title}] ${x.heading || ""}`, clip(x.body, 700));
-    for (const a of B.laws.slice(0, 6)) P.push(`■ 법령 ${a.title} ${a.heading || ""}`, clip(a.body, 700));
-    for (const p of B.precedents.slice(0, 5)) P.push(`■ 판례·결정 ${p.title}`, clip(p.body, 700));
-    for (const p of B.past.slice(0, 3)) P.push(`■ 과거 사례 ${p.title}`, clip(p.body, 400));
-    return anonymize(P.join("\n"), parties);
-  }
   function build(caseId) {
     const c = getCase(caseId); if (!c) throw new UserError("건이 없습니다");
     const [docs, , s, kws] = gather(c), [B, log] = findBasis(c, s, kws);
@@ -705,8 +694,33 @@ const Engine = (() => {
     const slim = {}; for (const [k, v] of Object.entries(B)) slim[k] = v.map(x => ({title: x.title, heading: x.heading, doc_id: x.doc_id, link: x.link, category: x.category, date: x.date}));
     const a = {id: nextId("adv"), case_id: c.id, title, body, basis: slim, engine: "규칙기반", created: now()};
     S.advices.push(a); dirtyIndex = true;
-    const raw = byId(S.cases, c.id); raw.ai_prompt = geminiPrompt(c, docs, s, B); if (raw.status === "접수") raw.status = "검토중"; raw.updated = now();
+    const raw = byId(S.cases, c.id); if (raw.status === "접수") raw.status = "검토중"; raw.updated = now();
     return {advice_id: a.id, title, body, basis: slim, log};
+  }
+
+  // ================================================================ 간단 프롬프트 + Gemini 첨부 자료 파일
+  const allDocs = c => [...c.docs.map(d => ["사건자료", byId(S.docs, d.id)]), ...c.related.map(d => ["관련문서", byId(S.docs, d.id)])].filter(x => x[1]);
+  const partiesOf = (c, docs) => [...docs.flatMap(d => (d.summary || {}).parties || []), ...(c.party ? [{role: "상대방", name: c.party}] : [])];
+  function simplePrompt(caseId) {
+    const c = getCase(caseId); if (!c) throw new UserError("건이 없습니다");
+    const items = allDocs(c);
+    const L = ["너는 공기업 계약부서의 법무 검토를 돕는 조력자야. 첨부한 파일의 자료만 근거로 검토해줘.", "",
+      `[건] ${c.title} (${c.kind})${c.due_date ? " / 기한 " + c.due_date : ""}`, "[첨부 자료] 파일 1개에 아래 자료가 순서대로 들어 있어",
+      ...(items.length ? items.map(([role, d], i) => `${i + 1}. ${role} · ${d.category} · ${d.title}`) : ["(자료 없음)"])];
+    if (c.memo) L.push("[담당자 메모] " + c.memo.trim());
+    L.push("", "[요청]", "1) 사건자료(민원·소장 등)의 주장과 요구사항을 요약해줘",
+      "2) 관련문서(입찰공고문·적격심사기준·판례 등)에 비추어 쟁점별로 검토해줘 — 근거가 된 자료 번호와 조항을 표시",
+      "3) 결론(수용 / 일부 수용 / 불수용)과 회신·대응 방안을 제시해줘",
+      "자료에 없는 조문 번호·판례·사실은 만들지 말고 '추가 확인 필요'로 표시해줘. 한국어로 답해줘.");
+    return anonymize(L.join("\n"), partiesOf(c, items.map(x => x[1])));
+  }
+  function materials(caseId) {
+    const c = getCase(caseId); if (!c) throw new UserError("건이 없습니다");
+    const items = allDocs(c); if (!items.length) throw new UserError("①·②단계에 올린 자료가 없습니다");
+    const L = [`[${c.title}] Gemini 검토용 자료 — 개인정보 마스킹·당사자 가명처리본 (${today()})`, ""], bar = "=".repeat(60);
+    items.forEach(([role, d], i) => L.push(bar, `[자료 ${i + 1}] ${role} · ${d.category} · ${d.title}`, bar, d.text.trim(), ""));
+    const text = anonymize(L.join("\n"), partiesOf(c, items.map(x => x[1])));
+    return {name: safeName(c.title + "_Gemini첨부자료") + ".txt", blob: new Blob(["\ufeff" + text], {type: "text/plain;charset=utf-8"})};
   }
 
   // ================================================================ 엑셀 사례DB · Word
@@ -725,15 +739,16 @@ const Engine = (() => {
     const c = getCase(caseId); if (!c) throw new UserError("건이 없습니다");
     const docs = c.docs.map(d => byId(S.docs, d.id)), related = c.related.map(d => byId(S.docs, d.id));
     const adv = c.advices.length ? byId(S.advices, c.advices[0].id) : null;
+    if (!docs.length && !related.length && !c.ai_log.length && !c.response) throw new UserError("저장할 내용이 없습니다 — ①·②단계 자료나 Gemini 대화 기록을 먼저 넣으세요");
     const overview = [["항목", "내용"], ["건명", c.title], ["구분", c.kind], ["상태", c.status], ["상대방", c.party], ["법원·사건번호", `${c.court} ${c.case_no}`.trim()],
-      ["기한", c.due_date], ["쟁점", c.issues.join(", ")], ["메모", c.memo], ["사건자료", docs.length + "건"], ["관련문서", related.length + "건"], ["저장일", today()]];
-    const step3 = [["구분", "내용"]];
-    if (adv) for (const sec of adv.body.split(/\n(?=## )/)) { const lines = sec.trim().split("\n"); if (lines[0]) step3.push([lines[0].replace(/^#+\s*/, "").trim(), lines.slice(1).join("\n").trim()]); }
-    step3.push(["Gemini 검토의견", c.ai_answer || "(없음)"], ["Gemini 프롬프트(가명처리본)", c.ai_prompt || ""]);
+      ["기한", c.due_date], ["쟁점", c.issues.join(", ")], ["메모", c.memo], ["사건자료", docs.length + "건"], ["관련문서", related.length + "건"], ["Gemini 대화", c.ai_log.length + "회"], ["저장일", today()]];
+    const step3 = [["구분", "내용"], ["최종 대응방안", c.response || "(미작성)"]];
+    if (adv) for (const sec of adv.body.split(/\n(?=## )/)) { const lines = sec.trim().split("\n"); if (lines[0]) step3.push(["(참고 초안) " + lines[0].replace(/^#+\s*/, "").trim(), lines.slice(1).join("\n").trim()]); }
+    const talk = [["순번", "일시", "질문(프롬프트)", "Gemini 답변"], ...c.ai_log.map((x, i) => [i + 1, x.at || "", x.q || "", x.a || ""])];
     const w = [14, 40, 16, 16, 24, 10, 20, 30, 60, 60];
-    const blob = await xlsxWrite([["개요", overview], ["1_사건자료", sumRows(docs)], ["2_관련문서", sumRows(related)], ["3_대응방안", step3],
+    const blob = await xlsxWrite([["개요", overview], ["1_사건자료", sumRows(docs)], ["2_관련문서", sumRows(related)], ["3_대응방안", step3], ["4_Gemini대화", talk],
       ["_meta", [["key", "value"], ["format", "lawdesk-lite-casedb"], ["version", "1"], ["case_id", c.id]]]],
-      {"개요": [18, 90], "3_대응방안": [24, 110], "1_사건자료": w, "2_관련문서": w});
+      {"개요": [18, 90], "3_대응방안": [24, 110], "4_Gemini대화": [6, 17, 60, 90], "1_사건자료": w, "2_관련문서": w});
     return {name: safeName(`${c.title}_${today().replace(/-/g, "")}`) + ".xlsx", blob};
   }
   const FONT = '<w:rFonts w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="맑은 고딕"/>';
@@ -747,16 +762,21 @@ const Engine = (() => {
     const runs = line.split("**").map((part, i) => part ? `<w:r><w:rPr>${FONT}${bold || i % 2 ? "<w:b/>" : ""}${size ? `<w:sz w:val="${size}"/>` : ""}</w:rPr><w:t xml:space="preserve">${xesc(part)}</w:t></w:r>` : "").join("");
     return `<w:p><w:pPr><w:spacing w:after="80"/>${indent ? `<w:ind w:left="${indent}"/>` : ""}</w:pPr>${runs}</w:p>`;
   }
-  async function adviceDocx(advId) {
-    const a = byId(S.advices, advId); if (!a) throw new UserError("자문이 없습니다");
-    let body = a.body; const c = byId(S.cases, a.case_id) || {};
-    if (c.ai_answer) { const extra = "## 5-1. 검토의견 (Gemini)\n\n" + c.ai_answer.trim() + "\n\n"; body = body.includes("## 6. 대응방안") ? body.replace("## 6. 대응방안", extra + "## 6. 대응방안") : body + "\n\n" + extra; }
-    const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.split("\n").map(docxPara).join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1200" w:bottom="1440" w:left="1200"/></w:sectPr></w:body></w:document>`;
+  async function caseDocx(caseId) {
+    const c = getCase(caseId); if (!c) throw new UserError("건이 없습니다");
+    const L = [`# ${c.title}`, "", `- 구분: ${c.kind} / 상태: ${c.status} / 기한: ${c.due_date || "-"}`,
+      "- 사건자료: " + (c.docs.map(d => d.title).join(", ") || "없음"), "- 관련문서: " + (c.related.map(d => d.title).join(", ") || "없음"), "",
+      "## 최종 대응방안", "", ...(c.response || "(미작성)").split("\n"), ""];
+    if (c.memo) L.push("## 담당자 메모", "", c.memo, "");
+    L.push("## Gemini 대화 기록", "");
+    c.ai_log.forEach((x, i) => L.push(`### ${i + 1}회 (${x.at || ""})`, "**질문**", ...(x.q || "").split("\n"), "", "**Gemini 답변**", ...(x.a || "").split("\n"), ""));
+    if (!c.ai_log.length) L.push("(기록 없음)");
+    const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${L.map(docxPara).join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1200" w:bottom="1440" w:left="1200"/></w:sectPr></w:body></w:document>`;
     const blob = await zip([
       ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
       ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
       ["word/document.xml", doc]]);
-    return {name: safeName(a.title) + ".docx", blob, body};
+    return {name: safeName(c.title + "_검토기록") + ".docx", blob};
   }
 
   // ================================================================ 백업
@@ -782,6 +802,7 @@ const Engine = (() => {
   R("PUT", "/api/cases/(\\d+)", (q, b, i) => ({id: saveCase(b, +i)}));
   R("DELETE", "/api/cases/(\\d+)", (q, b, i) => (deleteCase(+i), {ok: true}));
   R("POST", "/api/cases/(\\d+)/advise", (q, b, i) => build(+i));
+  R("POST", "/api/cases/(\\d+)/prompt", (q, b, i) => { const p = simplePrompt(+i); byId(S.cases, +i).ai_prompt = p; return {prompt: p}; });
   R("POST", "/api/cases/(\\d+)/link", (q, b, i) => (linkDoc(+i, +b.doc_id, b.on !== false), {ok: true}));
   R("POST", "/api/upload", (q, b) => ingest(b));
   R("GET", "/api/docs", q => ({items: S.docs.filter(d => !q.category || d.category === q.category).sort((a, b) => b.id - a.id).map(docLite)}), false);
@@ -813,7 +834,8 @@ const Engine = (() => {
   }
   async function file(kind, id) {
     if (kind === "xlsx") return caseWorkbook(+id);
-    if (kind === "docx") return adviceDocx(+id);
+    if (kind === "docx") return caseDocx(+id);
+    if (kind === "materials") return materials(+id);
     if (kind === "backup") return backupBlob();
     throw new Error("unknown");
   }
@@ -824,5 +846,5 @@ const Engine = (() => {
     try { await navigator.storage?.persist?.(); } catch (e) { /* 무시 */ }
     if (!S.feed.length && navigator.onLine) { try { await pullFeed(); await save(); } catch (e) { console.warn(e); } }
   }
-  return {init, api, file, restore, _test: {tokens, summarize, mask, anonymize, chunk, guessCategory, xlsxRead, xlsxWrite, zip, extractText, get S() { return S; }}};
+  return {init, api, file, restore, _test: {simplePrompt, tokens, summarize, mask, anonymize, chunk, guessCategory, xlsxRead, xlsxWrite, zip, extractText, get S() { return S; }}};
 })();

@@ -34,6 +34,7 @@ class API:
         r("PUT", r"/api/cases/(\d+)", lambda q, b, i: {"id": db.save_case(b, int(i))})
         r("DELETE", r"/api/cases/(\d+)", lambda q, b, i: db.delete_case(int(i)) or {"ok": True})
         r("POST", r"/api/cases/(\d+)/advise", self.advise)
+        r("POST", r"/api/cases/(\d+)/prompt", self.make_prompt)
         r("POST", r"/api/cases/(\d+)/link", lambda q, b, i: db.link_doc(int(i), int(b["doc_id"]), b.get("on", True))
           or {"ok": True})
         r("POST", r"/api/upload", self.upload)
@@ -89,6 +90,11 @@ class API:
 
     def advise(self, q, b, i):
         return advise.build(int(i), use_llm=bool(b.get("use_llm")), online_lookup=b.get("online_lookup", True))
+
+    def make_prompt(self, q, b, i):
+        p = advise.simple_prompt(int(i))
+        db.save_case({"ai_prompt": p}, int(i))
+        return {"prompt": p}
 
     def save_advice(self, q, b, i):
         a = db.get_advice(int(i))
@@ -185,8 +191,20 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 name, data = advise.case_workbook(int(m.group(1)))
             except ValueError as e:
-                return self._send(404, {"error": str(e)})
+                return self._send(400, {"error": str(e)})
             return self._send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                              {"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
+        m = re.match(r"^/api/cases/(\d+)/(materials|docx)$", path)
+        if m and method == "GET":
+            try:
+                if m.group(2) == "materials":
+                    name, data = advise.materials(int(m.group(1)))
+                else:
+                    p = export.case_report(int(m.group(1)))
+                    name, data = p.name, p.read_bytes()
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, data, "application/octet-stream",
                               {"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
         m = re.match(r"^/api/advices/(\d+)/export$", path)
         if m and method == "GET":

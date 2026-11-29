@@ -80,6 +80,29 @@ def export_advice(advice_id, fmt="docx"):
     return path
 
 
+def case_report(case_id):
+    """건 검토기록(Word): 최종 대응방안 + Gemini 대화 기록 + 자료 목록."""
+    c = db.get_case(case_id)
+    if not c:
+        raise ValueError("건이 없습니다")
+    L = ["# %s" % c["title"], "",
+         "- 구분: %s / 상태: %s / 기한: %s" % (c["kind"], c["status"], c["due_date"] or "-"),
+         "- 사건자료: " + (", ".join(d["title"] for d in c["docs"]) or "없음"),
+         "- 관련문서: " + (", ".join(d["title"] for d in c["related"]) or "없음"), "",
+         "## 최종 대응방안", ""] + ((c.get("response") or "(미작성)").splitlines()) + [""]
+    if c.get("memo"):
+        L += ["## 담당자 메모", "", c["memo"], ""]
+    L += ["## Gemini 대화 기록", ""]
+    for i, x in enumerate(c.get("ai_log") or [], 1):
+        L += ["### %d회 (%s)" % (i, x.get("at", "")), "**질문**"] + x.get("q", "").splitlines() + \
+             ["", "**Gemini 답변**"] + x.get("a", "").splitlines() + [""]
+    if not c.get("ai_log"):
+        L.append("(기록 없음)")
+    name = re.sub(r'[\\/:*?"<>|\s]+', "_", "%s_검토기록" % c["title"])[:80] + ".docx"
+    config.ensure_dirs()
+    return to_docx("\n".join(L), config.EXPORT_DIR / name)
+
+
 def backup():
     """DB 온라인 백업(sqlite backup API) → data/backup/lite_YYYYmmdd_HHMM.sqlite3"""
     config.ensure_dirs()
