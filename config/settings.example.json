@@ -7,7 +7,7 @@
   "mode": "online",
   "law_oc": "",
   "_feed_base_url": "GitHub Pages 주소. 예: https://<계정>.github.io/<저장소>  (feed.json, laws.json 을 받아옴)",
-  "feed_base_url": "",
+  "feed_base_url": "https://isk2026.github.io/lawdesk-lite",
   "_gemini_urls": "③단계 버튼이 여는 주소. 회사 규정상 Chrome 의 Gemini 만 사용",
   "gemini_urls": {
     "Gemini": "https://gemini.google.com/app",

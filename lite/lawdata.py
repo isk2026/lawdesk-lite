@@ -12,6 +12,9 @@ from . import config, db
 from .lawapi import LawApiError, LawClient, norm_date
 
 
+DEFAULT_FEED = "https://isk2026.github.io/lawdesk-lite"
+
+
 def law_link(name):
     """API 없이도 항상 '현행' 법령으로 연결되는 국가법령정보센터 링크."""
     return "https://www.law.go.kr/법령/" + urllib.parse.quote(name.replace(" ", ""))
@@ -112,15 +115,13 @@ def pull_online():
     s = config.settings()
     if not config.is_online(s):
         raise LawApiError("오프라인 모드 — 피드 파일을 반입하세요 (설정 화면 → 파일 반입).")
-    base = (s.get("feed_base_url") or "").rstrip("/")
-    if not base:
-        raise LawApiError("settings.json 의 feed_base_url 이 비어 있습니다 (예: https://<계정>.github.io/<저장소>).")
+    base = (s.get("feed_base_url") or DEFAULT_FEED).rstrip("/")
     res = {"feed": 0, "laws": 0}
     res["feed"] = import_feed(_fetch_json(base + "/feed.json"))
     try:
         res["laws"] = import_laws(_fetch_json(base + "/laws.json", timeout=90))
-    except Exception as e:  # noqa — laws.json 은 OC 미설정 시 없을 수 있음
-        res["laws_error"] = str(e)
+    except Exception:  # noqa — laws.json 은 GitHub 에 LAW_OC 가 없으면 만들어지지 않음 → [법령 받기]로 대체
+        res["laws_note"] = "법령 조문은 [법령 받기]로 받으세요"
     return res
 
 

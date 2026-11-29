@@ -368,8 +368,8 @@ async function settings() {
       gemini_urls: {"Gemini": $("#s_gem").value.trim(), "Google AI 모드": $("#s_aim").value.trim()}});
     toast("저장했습니다"); settings();
   };
-  const fmt = r => [r.laws !== undefined && `법령 조문 ${r.laws}개 저장`, r.feed !== undefined && `피드 ${r.feed}건 갱신`, r.path && `백업: ${r.path}`,
-    ...(r.errors || []).map(x => "⚠ " + x), r.laws_error && "⚠ laws.json: " + r.laws_error].filter(Boolean).join(" · ") || "완료";
+  const fmt = r => [r.laws ? `법령 조문 ${r.laws}개 저장` : null, r.feed !== undefined && `피드 ${r.feed}건 갱신`, r.path && `백업: ${r.path}`,
+    ...(r.errors || []).map(x => "⚠ " + x), r.laws_error && "⚠ laws.json: " + r.laws_error, r.laws_note].filter(Boolean).join(" · ") || "완료";
   const busy = async (btn, fn, msg) => { btn.disabled = true; $("#dl").innerHTML = `<b>${msg || "처리 중…"}</b>`;
     try { $("#dl").textContent = "✓ " + fmt(await fn()); setTimeout(settings, 2500); } catch (e) { $("#dl").innerHTML = `<span style="color:var(--bad)">실패: ${esc(e.message)}</span>`; } btn.disabled = false; };
   $("#pull").onclick = e => busy(e.target, () => api("/api/feed/pull", "POST", {}));
