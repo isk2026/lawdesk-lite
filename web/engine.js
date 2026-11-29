@@ -738,12 +738,10 @@ const Engine = (() => {
   async function caseWorkbook(caseId) {
     const c = getCase(caseId); if (!c) throw new UserError("건이 없습니다");
     const docs = c.docs.map(d => byId(S.docs, d.id)), related = c.related.map(d => byId(S.docs, d.id));
-    const adv = c.advices.length ? byId(S.advices, c.advices[0].id) : null;
     if (!docs.length && !related.length && !c.ai_log.length && !c.response) throw new UserError("저장할 내용이 없습니다 — ①·②단계 자료나 Gemini 대화 기록을 먼저 넣으세요");
     const overview = [["항목", "내용"], ["건명", c.title], ["구분", c.kind], ["상태", c.status], ["상대방", c.party], ["법원·사건번호", `${c.court} ${c.case_no}`.trim()],
       ["기한", c.due_date], ["쟁점", c.issues.join(", ")], ["메모", c.memo], ["사건자료", docs.length + "건"], ["관련문서", related.length + "건"], ["Gemini 대화", c.ai_log.length + "회"], ["저장일", today()]];
     const step3 = [["구분", "내용"], ["최종 대응방안", c.response || "(미작성)"]];
-    if (adv) for (const sec of adv.body.split(/\n(?=## )/)) { const lines = sec.trim().split("\n"); if (lines[0]) step3.push(["(참고 초안) " + lines[0].replace(/^#+\s*/, "").trim(), lines.slice(1).join("\n").trim()]); }
     const talk = [["순번", "일시", "질문(프롬프트)", "Gemini 답변"], ...c.ai_log.map((x, i) => [i + 1, x.at || "", x.q || "", x.a || ""])];
     const w = [14, 40, 16, 16, 24, 10, 20, 30, 60, 60];
     const blob = await xlsxWrite([["개요", overview], ["1_사건자료", sumRows(docs)], ["2_관련문서", sumRows(related)], ["3_대응방안", step3], ["4_Gemini대화", talk],

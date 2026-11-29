@@ -277,7 +277,6 @@ def case_workbook(case_id):
         raise ValueError("건이 없습니다")
     docs = case_docs(case)
     related = [db.get_doc(d["id"]) for d in case["related"]]
-    adv = db.get_advice(case["advices"][0]["id"]) if case["advices"] else None
     if not docs and not related and not case.get("ai_log") and not case.get("response"):
         raise ValueError("저장할 내용이 없습니다 — ①·②단계 자료나 Gemini 대화 기록을 먼저 넣으세요")
     overview = [["항목", "내용"],
@@ -288,13 +287,6 @@ def case_workbook(case_id):
                 ["Gemini 대화", "%d회" % len(case.get("ai_log") or [])],
                 ["저장일", date.today().isoformat()]]
     step3 = [["구분", "내용"], ["최종 대응방안", case.get("response") or "(미작성)"]]
-    if adv:
-        for sec in re.split(r"\n(?=## )", adv["body"]):
-            lines = sec.strip().splitlines()
-            if lines:
-                step3.append([lines[0].lstrip("# ").strip(), "\n".join(lines[1:]).strip()])
-    if adv:  # 자동 초안은 참고용으로 뒤에
-        step3[2:] = [["(참고 초안) " + r[0], r[1]] for r in step3[2:]]
     talk = [["순번", "일시", "질문(프롬프트)", "Gemini 답변"]] + [[i, x.get("at", ""), x.get("q", ""), x.get("a", "")]
                                                          for i, x in enumerate(case.get("ai_log") or [], 1)]
     sheets = [("개요", overview), ("1_사건자료", _sum_rows(docs)), ("2_관련문서", _sum_rows(related)),

@@ -180,9 +180,6 @@ async function caseDetail(id) {
     <textarea class="editor" id="r_body" placeholder="대화 기록의 [대응방안에 넣기]로 Gemini 답변을 가져오거나 직접 작성하세요">${esc(c.response)}</textarea>
     <div class="row" style="margin-top:6px"><button id="r_save">대응방안 저장</button><span class="small muted" id="r_meta"></span></div>
 
-    <details style="margin-top:12px"><summary class="small muted">참고: 자동 근거 검색 초안 (자료실·법령·판례 매칭 결과)</summary>
-      <div class="row" style="margin-top:6px"><button class="ghost" id="adv">${c.advices.length ? "초안 다시 만들기" : "초안 만들기"}</button><span id="advlog" class="small muted"></span></div>
-      ${c.advices.length ? `<textarea class="editor" id="a_body"></textarea><div class="row" style="margin-top:6px"><button class="ghost" id="a_save">초안 수정 저장</button><span class="small muted" id="a_meta"></span></div>` : ""}</details>
 
     <div class="savebar"><button id="x_xlsx" class="big" ${canSave ? "" : "disabled"}>💾 엑셀 사례DB로 저장하기</button>
       <button id="x_docx" class="ghost" ${canSave ? "" : "disabled"}>Word 검토기록 저장</button>
@@ -279,16 +276,6 @@ async function caseDetail(id) {
     await putCase({response: $("#r_body").value, ...(c.status === "접수" ? {status: "검토중"} : {})});
     $("#r_meta").textContent = "저장했습니다 " + nowStr(); toast("최종 대응방안을 저장했습니다"); reload();
   };
-  $("#adv").onclick = async e => {
-    e.target.disabled = true; $("#advlog").textContent = "근거 검색·조립 중…";
-    try { const r = await api(`/api/cases/${id}/advise`, "POST", {}); await reload(); $("#advlog").innerHTML = r.log.map(esc).join(" · ") || "완료"; }
-    catch (err) { $("#advlog").textContent = "실패: " + err.message; e.target.disabled = false; }
-  };
-  if (c.advices.length) {
-    const a = await api("/api/advices/" + c.advices[0].id);
-    $("#a_body").value = a.body; $("#a_meta").textContent = `${a.created} 생성`;
-    $("#a_save").onclick = async () => { await api("/api/advices/" + a.id, "PUT", {body: $("#a_body").value}); toast("저장했습니다"); };
-  }
   const unsaved = () => $("#r_body").value !== (c.response || "");
   $("#x_xlsx").onclick = async () => { if (unsaved()) await putCase({response: $("#r_body").value}); saveAs(F("xlsx", id), "엑셀 사례DB", {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]}); };
   $("#x_docx").onclick = async () => { if (unsaved()) await putCase({response: $("#r_body").value}); saveAs(F("docx", id), "Word 문서", {"application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"]}); };
