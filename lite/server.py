@@ -34,6 +34,8 @@ class API:
         r("PUT", r"/api/cases/(\d+)", lambda q, b, i: {"id": db.save_case(b, int(i))})
         r("DELETE", r"/api/cases/(\d+)", lambda q, b, i: db.delete_case(int(i)) or {"ok": True})
         r("POST", r"/api/cases/(\d+)/advise", self.advise)
+        r("POST", r"/api/cases/(\d+)/link", lambda q, b, i: db.link_doc(int(i), int(b["doc_id"]), b.get("on", True))
+          or {"ok": True})
         r("POST", r"/api/upload", self.upload)
         r("GET", r"/api/docs", self.docs)
         r("GET", r"/api/docs/(\d+)", lambda q, b, i: db.get_doc(int(i)) or (404, {"error": "없음"}))
@@ -60,6 +62,8 @@ class API:
         s = config.settings()
         return {"version": __version__, "org": s.get("org_name", ""), "mode": s["mode"], "online": config.is_online(s),
                 "llm": llm.status(), "stats": db.stats(), "categories": ingest.CATEGORIES,
+                "case_categories": ingest.CASE_CATEGORIES, "related_categories": ingest.RELATED_CATEGORIES,
+                "gemini_urls": s.get("gemini_urls", {}),
                 "issues": list(config.issues().keys()), "case_kinds": ["민원", "소송(피소)", "가처분", "자문요청"],
                 "statuses": ["접수", "검토중", "대응완료", "종결"], "feed_base_url": s.get("feed_base_url", "")}
 
@@ -75,7 +79,8 @@ class API:
         data = base64.b64decode(b["data"]) if b.get("data") else b""
         cid = int(b["case_id"]) if b.get("case_id") else None
         return ingest.ingest(b.get("filename") or "붙여넣기.txt", data, b.get("category", ""), cid,
-                             b.get("title", ""), bool(b.get("use_llm")), b.get("text") if not data else None)
+                             b.get("title", ""), False, b.get("text") if not data else None,
+                             "관련" if b.get("role") == "관련" else "사건")
 
     def search(self, q, b):
         kinds = [k for k in (q.get("kinds") or "").split(",") if k]
@@ -127,7 +132,8 @@ class API:
         return s
 
     def set_settings(self, q, b):
-        allowed = {k: v for k, v in b.items() if k in ("mode", "law_oc", "feed_base_url", "org_name", "llm")}
+        allowed = {k: v for k, v in b.items() if k in ("mode", "law_oc", "feed_base_url", "org_name", "llm",
+                                                       "gemini_urls")}
         if allowed.get("law_oc") == "●●●":
             allowed.pop("law_oc")
         if isinstance(allowed.get("llm"), dict) and allowed["llm"].get("api_key") == "●●●":
@@ -174,6 +180,14 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if method == "GET" and not path.startswith("/api/"):
             return self._static(path)
+        m = re.match(r"^/api/cases/(\d+)/xlsx$", path)
+        if m and method == "GET":
+            try:
+                name, data = advise.case_workbook(int(m.group(1)))
+            except ValueError as e:
+                return self._send(404, {"error": str(e)})
+            return self._send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                              {"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(name)})
         m = re.match(r"^/api/advices/(\d+)/export$", path)
         if m and method == "GET":
             try:

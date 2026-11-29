@@ -1,98 +1,72 @@
 # LawDesk Lite — 건별 법률 대응 경량 대시보드
 
-공기업 계약부서용 **Law-advice(LawDesk)의 경량판**입니다. 민원·피소·가처분이 들어오면 **한 건씩 빠르게** 처리합니다.
+공기업 계약부서용 **Law-advice(LawDesk)의 경량판**. 민원·피소·가처분을 **한 건씩 3단계로** 처리하고, 결과를 **엑셀 사례DB**로 쌓아 다음 건에 다시 씁니다.
 
-> 자료를 올리면 → 자동 요약 → 판례·적격심사기준·법령 근거를 찾아 맞춤 → 대응방안·자문 초안 작성 → Word로 받기 → 이 PC의 DB에 쌓임
+> ① 사건자료 올리기 → ② 공고문·기준·판례 올리기 → ③ 대응방안 + Gemini 검토 → 엑셀 사례DB로 저장 → 다음 건 ②단계에 다시 활용
 
-- **설치 없음**: Python 3.10+ 표준 라이브러리만 씁니다. 외부 패키지·CDN·외부 폰트가 없습니다. 폴더만 복사하면 내부망에서 동작합니다.
-- **보안 분리**: 회사 자료(민원·소송·적격심사기준)는 **이 PC의 `data/` 폴더에만** 저장되고 GitHub에 올라가지 않습니다(`.gitignore`).
-  온라인으로 돌아가는 것은 **공개된 법령·판례 링크 피드뿐**입니다(GitHub Actions + Pages).
+- **설치 없음**: Python 3.10+ 표준 라이브러리만 사용(외부 패키지·CDN 없음).
+- **보안**: 회사 자료는 **이 PC의 `data/` 폴더와 내가 저장한 엑셀에만** 남고 GitHub 에 올라가지 않습니다.
+  온라인으로 도는 것은 **공개 법령·판례 링크 피드**뿐(GitHub Actions + Pages). AI 는 Chrome 의 **Gemini 에 가명처리된 프롬프트를 직접 붙여넣는 방식**만 씁니다.
 
-## 구조 한눈에 보기
+## 건별 대응 3단계
 
-```
- [GitHub — 공개정보만]                              [각 PC — 업무자료]
- Actions(매일 07시) ─ 법제처 API ─┐                 ┌─ 외부망 PC: 피드 URL로 자동 받기
-   site/feed.json  (최신 법령·판례 링크)  ──Pages──►├─ 내부망 PC: feed.json / laws.json 파일 반입(망연계)
-   site/laws.json  (국가계약법령 전 조문)           └─ data/lite.sqlite3 에 자료·요약·자문 축적
-```
-
-## 요구사항 ↔ 기능
-
-| # | 요구사항 | 화면 / 기능 |
+| 단계 | 하는 일 | 결과 |
 |---|---|---|
-| 1 | 최신 법령·판례 링크 업데이트 | **대시보드**: 법령 바로가기(현행 링크·시행일), 최신 판례·해석례 피드. GitHub Actions가 매일 갱신 |
-| 2 | 판례·가처분 결정 업로드 → 요약 | **자료실**: 사건번호·법원·당사자·주문·결과(인용/기각)·쟁점·인용조문·핵심문장 자동 추출 |
-| 3 | 회사 입찰공고문·적격심사기준 업로드 | **자료실 › 적격심사기준**: 조·항목 단위로 나눠 색인, 심사항목·배점표 자동 추출 |
-| 4 | 민원·피소 자료 → 요약 | **건별 대응 ①**: 건을 만들고 민원서·소장·신청서 업로드(개인정보 자동 마스킹) |
-| 5 | 1~3 근거로 4에 대한 대응방안·자문 (없으면 국가계약법령 검색) | **건별 대응 ②**: 판례 → 적격심사기준 → 법령 캐시 → *(근거가 없고 온라인이면)* 법제처에서 국가계약법령 조문·판례 검색 후 반영 → 과거 자문 재활용. 쟁점별 검토 포인트와 대응 체크리스트 포함 |
-| 6 | DB로 PC에 축적 | `data/lite.sqlite3` 하나에 전부 저장. 생성한 자문도 다음 건의 검색 근거가 됨. **설정 › DB 백업** |
+| **① 사건자료** | 민원서·소장·가처분 신청서 업로드(또는 붙여넣기) | 사건번호·당사자·청구/신청취지·쟁점·인용조문 자동 요약, 개인정보 마스킹 |
+| **② 관련문서** | 입찰공고문·적격심사기준·판례·가처분결정·**사례DB 엑셀** 업로드, 또는 자료실 문서 연결 | 조·항목 단위로 색인되어 이 건의 근거로 가장 먼저 사용 |
+| **③ 결과** | [대응방안 만들기] → 초안 확인 → *Gemini 검토의견* → [엑셀 사례DB로 저장하기] | 대응방안 초안, Gemini 검토의견, 엑셀·Word 파일 |
 
-## 빠른 시작
+근거 우선순위: 이 건의 관련문서 → 자료실 전체 → 법령 캐시 → (근거가 없고 법제처 OC가 있으면) 국가계약법령 조문·판례 자동 검색 → 과거 사례DB·자문.
 
+### Gemini 사용 (회사 규정: Chrome 의 Gemini 만 허용)
+1. ③단계 *Gemini 검토의견* 탭: 앱이 근거를 붙인 프롬프트를 만들어 줍니다. 당사자명은 `민원인A`·`채권자A`로 바꾸고, 연락처·계좌 등은 지웁니다. 보내기 전 직접 고칠 수 있습니다.
+2. [프롬프트 복사 + Gemini 열기] (또는 Google AI 모드) → 입력창에 **Ctrl+V** → 답변 받기.
+3. 답변을 복사해 *Gemini 답변* 칸에 붙여넣고 [답변 저장] → 엑셀·Word 에 함께 들어갑니다.
+
+### 엑셀 사례DB (1건 = 1파일)
+- [💾 엑셀 사례DB로 저장하기] → Chrome 저장 창에서 **위치를 직접 선택**.
+- 시트: `개요` · `1_사건자료` · `2_관련문서` · `3_대응방안`(초안 항목별 + Gemini 검토의견 + 프롬프트).
+- 다음 건 ②단계에 이 엑셀을 올리면 **사례DB**로 자동 인식되어 과거 사례 근거로 쓰입니다.
+
+### 그 밖의 화면
+- **대시보드**: 진행 중인 건(기한순), 법령 바로가기(현행 링크·시행일), 최신 판례 피드(매일 갱신).
+- **자료실**: 공고문·기준·판례·사례DB 모아보기, 심사항목·배점표 자동 추출.
+- **검색**: 띄어쓰기 무관 통합검색. **설정**: 법제처 OC, 피드 주소, Gemini 주소, 법령 받기, DB 백업.
+
+## 시작하기
 ```bat
-:: 1) 받기 — 외부망: git clone / 내부망: GitHub "Download ZIP"을 망연계로 반입 후 압축 해제
-:: 2) PC별 1회 설정
-python tools\setup.py offline                                   :: 내부망 PC
-python tools\setup.py online --oc 내인증ID --feed https://<계정>.github.io/<저장소>   :: 외부망 PC
-:: 3) 실행 (브라우저 자동 열림)
-run.bat            :: → http://localhost:8770
+git clone https://github.com/isk2026/lawdesk-lite.git
+cd lawdesk-lite
+python tools\setup.py online --oc 법제처인증ID --feed https://isk2026.github.io/lawdesk-lite
+run.bat            :: → http://localhost:8770 (검은 창은 닫지 마세요)
 ```
-
-**사용 순서 (건 하나 처리)**
-1. 자료실에 판례·가처분 결정문, 회사 적격심사 세부기준·입찰공고문을 한 번 올려 둡니다(계속 쌓임).
-2. 건별 대응 → **+ 새 건** → 구분(민원/소송(피소)/가처분/자문요청)·기한 입력.
-3. 민원서·소장을 끌어 놓기 → 자동 요약·쟁점 분류.
-4. **대응방안 생성** → 초안을 화면에서 고치고 저장 → **Word(.docx) 받기**.
-5. 회신·제출이 끝나면 상태를 `대응완료`로 바꿉니다.
+법제처 인증ID(OC): https://open.law.go.kr 에서 Open API 신청 — 가입 이메일의 @ 앞부분. 없어도 동작하지만 법령·판례 자동 검색이 빠집니다.
 
 ## 폴더 구조
-
 ```
-legal search/
-├─ run.bat                      실행 (더블클릭)
-├─ lite/                        앱 본체 — 표준 라이브러리만
-│  ├─ server.py                 웹서버 + REST API (127.0.0.1 전용, Host·CSRF 검사)
-│  ├─ db.py                     SQLite + FTS5 (한글 2글자 색인) — 건·자료·조각·법령·자문·피드
-│  ├─ ingest.py                 업로드: 텍스트 추출 → 마스킹 → 요약 → 조각 → 저장
-│  ├─ summarize.py              규칙 기반 요약·사건번호/당사자/주문/조문 추출·쟁점 분류·배점 추출
-│  ├─ advise.py                 근거 매칭 + 대응방안·자문 초안 조립
-│  ├─ lawdata.py                피드·법령 번들 생성/반입, "없으면 법제처 검색"
-│  ├─ lawapi.py                 법제처 Open API (오프라인 모드면 접속 자체를 차단)
-│  ├─ llm.py                    (선택) 사내 LLM / Claude API — 기본 꺼짐, 전송 전 마스킹
-│  ├─ export.py                 .docx/.md 내보내기, DB 백업
-│  ├─ parsers.py · privacy.py   HWPX/DOCX/XLSX/TXT(+PDF/HWP 선택) 추출 · 개인정보 마스킹
-│  └─ static/                   화면 (HTML/CSS/JS, 외부 리소스 없음)
-├─ config/
-│  ├─ settings.example.json     → settings.json (PC별, git 제외): 모드·OC·피드 주소·LLM
-│  ├─ watch.json                감시 법령·핵심 법령·판례 키워드·쟁점 키워드·약칭
-│  └─ playbook.json             건 유형별 대응 체크리스트, 쟁점별 검토 포인트 (자유롭게 수정)
-├─ tools/
-│  ├─ setup.py                  PC별 설정
-│  ├─ cli.py                    CLI (검색·일괄 업로드·자문 생성·반입·백업)
-│  ├─ update_feed.py            [Actions/외부망] site/feed.json·laws.json·index.html 생성
-│  ├─ mcp_server.py             Claude Code 용 MCP 서버
-│  └─ selftest.py               자체 점검 (CI에서도 실행)
-├─ site/                        GitHub Pages 배포물 (공개 피드, 로컬 생성물은 git 제외)
-├─ .github/workflows/           feed.yml(매일 피드 배포), check.yml(자체 점검)
-├─ .claude/skills/case-advice/  Claude Code 스킬
-├─ .mcp.json                    MCP 서버 등록
-├─ docs/운영가이드.md            망분리 운영·GitHub 설정·보안 수칙
-└─ data/  (git 제외)            lite.sqlite3, files/(원본), exports/, backup/, transfer/
-```
-
-## CLI 예시
-
-```bat
-python tools\cli.py add-dir D:\판례모음 --category 판례
-python tools\cli.py new-case "OO건설 적격심사 이의" --kind 민원 --due 2026-12-10 --file 민원.hwpx
-python tools\cli.py advise 1 --export docx
-python tools\cli.py search "공동수급 실적" --kinds 판례,적격심사기준
-python tools\cli.py import data\transfer\laws.json
+run.bat                      실행 (더블클릭)
+lite/                        앱 본체 — 표준 라이브러리만
+  server.py                  웹서버 + API (127.0.0.1 전용, Host·CSRF 검사)
+  db.py                      SQLite + FTS5 (한글 2글자 색인): 건·자료·건-관련문서 연결·법령·자문·피드
+  ingest.py                  업로드: 텍스트 추출 → 마스킹 → 요약 → 조각 → 저장 (사례DB 엑셀 자동 인식)
+  summarize.py               규칙 기반 요약·사건번호/당사자/주문/조문 추출·쟁점 분류·배점 추출
+  advise.py                  근거 매칭 + 대응방안 초안 + Gemini 프롬프트(가명처리) + 엑셀 사례DB
+  xlsx.py                    엑셀 쓰기/읽기
+  export.py                  Word(.docx) 내보내기, DB 백업
+  lawdata.py / lawapi.py     법령·판례 피드, 법제처 Open API
+  parsers.py / privacy.py    HWPX·DOCX·XLSX·TXT(+PDF·HWP 선택) 추출 / 개인정보 마스킹
+  static/                    화면 (HTML/CSS/JS)
+config/
+  settings.example.json      → settings.json (PC별, git 제외): OC·피드·Gemini 주소
+  watch.json                 감시 법령·핵심 법령·판례 키워드·쟁점 키워드·약칭
+  playbook.json              건 유형별 대응 체크리스트·쟁점별 검토 포인트 (자유롭게 수정)
+tools/                       setup · cli · update_feed(Actions) · mcp_server · selftest
+.github/workflows/           feed.yml(매일 피드 → Pages), check.yml(자체 점검)
+data/ (git 제외)             lite.sqlite3, files/, exports/, backup/
 ```
 
 ## 선택 기능
-- **PDF/HWP(5.0)**: `pip install pypdf olefile` (내부망은 외부망에서 `pip download` 후 반입). 없으면 HWPX/DOCX/TXT로 저장해 업로드.
-- **LLM**: 기본은 규칙 기반. 사내 LLM(`provider: internal`) 또는 외부망 PC에서 Claude(`provider: claude`, `allow_external: true`, `pip install anthropic`, `ANTHROPIC_API_KEY`). 자세한 내용은 `docs/운영가이드.md`.
+- **PDF/HWP(5.0)**: `pip install pypdf olefile`. 없으면 HWPX/DOCX/TXT 로 저장해 업로드.
+- **CLI**: `python tools\cli.py add-dir D:\판례모음 --category 판례`, `python tools\cli.py cases` 등.
 
-> ⚠️ 자동 요약·근거 매칭은 **초안**입니다. 조문·판례는 국가법령정보센터 원문과 회사 규정으로 반드시 확인하세요.
+> ⚠️ 자동 요약·근거 매칭·Gemini 답변은 **초안**입니다. 조문·판례는 국가법령정보센터 원문과 회사 규정으로 확인하세요.

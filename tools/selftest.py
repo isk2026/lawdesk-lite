@@ -89,6 +89,33 @@ p = export.export_advice(adv["advice_id"], "docx")
 check(zipfile.is_zipfile(p) and "word/document.xml" in zipfile.ZipFile(p).namelist(), "Word 내보내기 %s" % p.name)
 check(export.backup().exists(), "DB 백업")
 
+# ---- 3단계 흐름: 관련문서 연결 → Gemini 프롬프트 → 엑셀 사례DB → 재업로드
+from lite import xlsx  # noqa: E402
+NOTICE = "입찰공고\n공고번호 2099-001\n입찰참가자격: 공고일 기준 시공실적 보유업체\n낙찰자 결정방법: 적격심사\n"
+cid2 = db.save_case({"title": "가처분 대응 테스트", "kind": "가처분", "party": "가상건설 주식회사"})
+ingest.ingest("신청서.txt", ("가처분 신청서\n신청취지\n입찰절차를 속행하여서는 아니 된다.\n채권자 가상건설 주식회사\n"
+                          "채무자 가상공사\n적격심사 시공실적 평점 산정이 위법하다.").encode("utf-8"), "", cid2)
+rn = ingest.ingest("공고문.txt", NOTICE.encode("utf-8"), "", cid2, role="관련")
+check(rn["category"] == "입찰공고문", "관련문서 자동 분류 = %s" % rn["category"])
+ingest.ingest("세부기준.txt", CRITERIA.encode("utf-8"), "", cid2, role="관련")  # 기존 문서 → 연결만
+c2 = db.get_case(cid2)
+check(len(c2["related"]) == 2 and len(c2["docs"]) == 1, "관련문서 2건 연결, 사건자료 1건")
+adv2 = advise.build(cid2)
+check("공고문" in adv2["body"], "이 건의 관련문서를 근거로 우선 사용")
+prompt = db.get_case(cid2)["ai_prompt"]
+check(prompt and "가상건설 주식회사" not in prompt and "채권자A" in prompt, "Gemini 프롬프트 가명처리")
+db.save_case({"ai_answer": "검토의견: 신청은 이유 없음(테스트)"}, cid2)
+name, data = advise.case_workbook(cid2)
+sheets = dict(xlsx.read(data))
+check(name.endswith(".xlsx") and list(sheets)[:4] == ["개요", "1_사건자료", "2_관련문서", "3_대응방안"], "엑셀 시트 구성 %s" % list(sheets))
+check(any("이유 없음" in str(r) for r in sheets["3_대응방안"]), "엑셀에 Gemini 답변 포함")
+cid3 = db.save_case({"title": "다음 건"})
+r4 = ingest.ingest(name, data, "", cid3, role="관련")
+check(r4["category"] == "사례DB", "사례DB 엑셀 재업로드 인식 = %s" % r4["category"])
+check(db.search("이유 없음", kinds=["사례DB"]), "사례DB 내용 검색")
+docx = export.export_advice(adv2["advice_id"], "docx")
+check("Gemini" in zipfile.ZipFile(docx).read("word/document.xml").decode("utf-8"), "Word 에 Gemini 검토의견 포함")
+
 feed = lawdata.build_feed(None)
 check(len(feed["items"]) >= 10 and feed["items"][0]["link"].startswith("https://www.law.go.kr/"), "링크 피드 생성(오프라인)")
 check(lawdata.import_feed(feed) >= 10, "피드 반입")

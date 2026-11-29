@@ -63,6 +63,13 @@ def export_advice(advice_id, fmt="docx"):
     a = db.get_advice(advice_id)
     if not a:
         raise ValueError("자문이 없습니다")
+    case = db.one("SELECT ai_answer FROM cases WHERE id=?", (a["case_id"],)) or {}
+    if case.get("ai_answer"):  # Gemini 검토의견을 6항 앞에 끼워 넣는다
+        extra = "## 5-1. 검토의견 (Gemini)\n\n" + case["ai_answer"].strip() + "\n\n"
+        if "## 6. 대응방안" in a["body"]:
+            a["body"] = a["body"].replace("## 6. 대응방안", extra + "## 6. 대응방안", 1)
+        else:
+            a["body"] += "\n\n" + extra
     config.ensure_dirs()
     name = re.sub(r'[\\/:*?"<>|\s]+', "_", a["title"])[:80]
     path = config.EXPORT_DIR / ("%s.%s" % (name, fmt))

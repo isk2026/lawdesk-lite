@@ -22,10 +22,11 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT DEFAULT '민원', status TEXT DEFAULT '접수',
   party TEXT DEFAULT '', case_no TEXT DEFAULT '', court TEXT DEFAULT '', due_date TEXT DEFAULT '',
-  memo TEXT DEFAULT '', issues TEXT DEFAULT '[]', created TEXT, updated TEXT);
+  memo TEXT DEFAULT '', issues TEXT DEFAULT '[]', ai_prompt TEXT DEFAULT '', ai_answer TEXT DEFAULT '',
+  created TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS docs(
   id INTEGER PRIMARY KEY, case_id INTEGER REFERENCES cases(id) ON DELETE SET NULL,
-  category TEXT NOT NULL, title TEXT, filename TEXT, path TEXT, sha256 TEXT UNIQUE,
+  category TEXT NOT NULL, role TEXT DEFAULT '사건', title TEXT, filename TEXT, path TEXT, sha256 TEXT UNIQUE,
   text TEXT, summary TEXT DEFAULT '{}', masked TEXT DEFAULT '{}', created TEXT);
 CREATE TABLE IF NOT EXISTS chunks(
   id INTEGER PRIMARY KEY, doc_id INTEGER REFERENCES docs(id) ON DELETE CASCADE,
@@ -39,6 +40,9 @@ CREATE TABLE IF NOT EXISTS advices(
 CREATE TABLE IF NOT EXISTS feed(
   id INTEGER PRIMARY KEY, kind TEXT, title TEXT, date TEXT, link TEXT, meta TEXT DEFAULT '{}',
   fetched TEXT, UNIQUE(kind, title, date));
+CREATE TABLE IF NOT EXISTS case_links(
+  case_id INTEGER REFERENCES cases(id) ON DELETE CASCADE, doc_id INTEGER REFERENCES docs(id) ON DELETE CASCADE,
+  PRIMARY KEY(case_id, doc_id));
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(kind UNINDEXED, ref UNINDEXED, title, body);
 """
 
@@ -59,7 +63,18 @@ def conn():
         _conn.execute("PRAGMA foreign_keys=ON")
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        _migrate(_conn)
     return _conn
+
+
+def _migrate(c):
+    """구버전 DB 에 새 컬럼 추가."""
+    have = {t: {r[1] for r in c.execute("PRAGMA table_info(%s)" % t)} for t in ("cases", "docs")}
+    for t, col, ddl in (("cases", "ai_prompt", "TEXT DEFAULT ''"), ("cases", "ai_answer", "TEXT DEFAULT ''"),
+                        ("docs", "role", "TEXT DEFAULT '사건'")):
+        if col not in have[t]:
+            c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (t, col, ddl))
+    c.commit()
 
 
 def q(sql, args=()):
@@ -99,7 +114,8 @@ def _unindex(prefix_refs):
 
 
 # ------------------------------------------------------------------ 건(case)
-CASE_FIELDS = ("title", "kind", "status", "party", "case_no", "court", "due_date", "memo", "issues")
+CASE_FIELDS = ("title", "kind", "status", "party", "case_no", "court", "due_date", "memo", "issues", "ai_prompt",
+               "ai_answer")
 
 
 def save_case(data, case_id=None):
@@ -122,11 +138,12 @@ def get_case(case_id):
     if not c:
         return None
     c["issues"] = json.loads(c.get("issues") or "[]")
-    c["docs"] = q("SELECT id, category, title, filename, summary, masked, created FROM docs WHERE case_id=? ORDER BY id",
-                  (case_id,))
+    c["docs"] = q("SELECT id, category, role, title, filename, summary, masked, created FROM docs WHERE case_id=? "
+                  "ORDER BY id", (case_id,))
     for d in c["docs"]:
         d["summary"] = json.loads(d["summary"] or "{}")
         d["masked"] = json.loads(d["masked"] or "{}")
+    c["related"] = related_docs(case_id)
     c["advices"] = q("SELECT id, title, engine, created FROM advices WHERE case_id=? ORDER BY id DESC", (case_id,))
     return c
 
@@ -158,15 +175,31 @@ def find_doc_by_sha(h):
     return one("SELECT id, title, category, case_id FROM docs WHERE sha256=?", (h,))
 
 
-def save_doc(category, title, filename, path, digest, text, summary, masked, chunks, case_id=None):
-    doc_id = run("INSERT INTO docs(case_id, category, title, filename, path, sha256, text, summary, masked, created) "
-                 "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                 (case_id, category, title, filename, path, digest, text,
+def save_doc(category, title, filename, path, digest, text, summary, masked, chunks, case_id=None, role="사건"):
+    doc_id = run("INSERT INTO docs(case_id, category, role, title, filename, path, sha256, text, summary, masked, created) "
+                 "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                 (case_id, category, role, title, filename, path, digest, text,
                   json.dumps(summary, ensure_ascii=False), json.dumps(masked, ensure_ascii=False), now()))
     for i, (heading, body) in enumerate(chunks, 1):
         cid = run("INSERT INTO chunks(doc_id, no, heading, body) VALUES(?,?,?,?)", (doc_id, i, heading, body))
         _index(category, "chunk:%d" % cid, "%s %s" % (title, heading), body)
     return doc_id
+
+
+def link_doc(case_id, doc_id, on=True):
+    """관련문서(공고문·기준·판례·사례DB)는 여러 건에서 공유 → case_links 로 연결."""
+    if on:
+        run("INSERT OR IGNORE INTO case_links(case_id, doc_id) VALUES(?,?)", (case_id, doc_id))
+    else:
+        run("DELETE FROM case_links WHERE case_id=? AND doc_id=?", (case_id, doc_id))
+
+
+def related_docs(case_id):
+    rows = q("SELECT d.id, d.category, d.title, d.filename, d.summary, d.created FROM case_links l "
+             "JOIN docs d ON d.id=l.doc_id WHERE l.case_id=? ORDER BY l.rowid", (case_id,))
+    for r in rows:
+        r["summary"] = json.loads(r["summary"] or "{}")
+    return rows
 
 
 def update_doc(doc_id, **fields):
@@ -299,7 +332,7 @@ def _resolve(ref):
     return None
 
 
-def search(query=None, match=None, kinds=None, limit=20, mode="and", exclude_case=None):
+def search(query=None, match=None, kinds=None, limit=20, mode="and", exclude_case=None, doc_ids=None):
     """query: 사용자 검색어 / match: 미리 만든 FTS 식. kinds: ['판례','법령',...]"""
     expr = match or match_query(query, mode)
     if not expr:
@@ -310,7 +343,7 @@ def search(query=None, match=None, kinds=None, limit=20, mode="and", exclude_cas
         sql += " AND kind IN (%s)" % ",".join("?" * len(kinds))
         args += list(kinds)
     sql += " ORDER BY score LIMIT ?"
-    args.append(limit * 3 if exclude_case else limit)
+    args.append(limit * 3 if exclude_case else 400 if doc_ids is not None else limit)
     try:
         hits = q(sql, args)
     except sqlite3.OperationalError:
@@ -321,6 +354,8 @@ def search(query=None, match=None, kinds=None, limit=20, mode="and", exclude_cas
         if not r:
             continue
         if exclude_case and r.get("case_id") == exclude_case:
+            continue
+        if doc_ids is not None and r.get("doc_id") not in doc_ids:
             continue
         r["score"] = round(-h["score"], 2)
         r["snippet"] = snippet(r.get("body", ""), query or "")

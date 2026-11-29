@@ -64,12 +64,8 @@ def parse_hwpx(data):
 
 
 def parse_xlsx(data):
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        if "xl/sharedStrings.xml" not in z.namelist():
-            return ""
-        root = ET.fromstring(z.read("xl/sharedStrings.xml"))
-    vals = ["".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")) for si in root if si.tag.endswith("}si")]
-    return "\n".join(v for v in vals if v.strip())
+    from .xlsx import to_text
+    return to_text(data)
 
 
 def parse_pdf(data):

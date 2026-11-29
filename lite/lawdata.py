@@ -156,7 +156,10 @@ def ensure_core_laws(log):
     if db.one("SELECT COUNT(*) AS n FROM laws")["n"]:
         return 0
     if not config.is_online():
-        log.append("법령 캐시 없음 + 오프라인: 설정 화면에서 laws.json 번들을 반입하면 법령 근거가 자동 매칭됩니다.")
+        log.append("법령 캐시 없음(오프라인 모드)")
+        return 0
+    if not config.settings().get("law_oc"):
+        log.append("법제처 인증ID(OC) 미설정 — 설정에서 입력하면 국가계약법령·판례를 자동 검색해 반영합니다")
         return 0
     try:
         n = import_laws(build_laws_bundle(LawClient()))

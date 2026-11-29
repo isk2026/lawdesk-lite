@@ -4,12 +4,17 @@
   "host": "127.0.0.1",
   "port": 8770,
   "_mode": "offline=내부망(외부 접속 일절 없음, 파일 반입) / online=외부망 / auto=법제처 접속되면 online(내부망 PC 비권장)",
-  "mode": "offline",
+  "mode": "online",
   "law_oc": "",
   "_feed_base_url": "GitHub Pages 주소. 예: https://<계정>.github.io/<저장소>  (feed.json, laws.json 을 받아옴)",
   "feed_base_url": "",
+  "_gemini_urls": "③단계 버튼이 여는 주소. 회사 규정상 Chrome 의 Gemini 만 사용",
+  "gemini_urls": {
+    "Gemini": "https://gemini.google.com/app",
+    "Google AI 모드": "https://www.google.com/search?udm=50"
+  },
   "llm": {
-    "_comment": "provider: none(기본) / internal(사내 OpenAI 호환 LLM) / claude(외부망 PC 전용, allow_external=true 필요, pip install anthropic, ANTHROPIC_API_KEY)",
+    "_comment": "API 방식 LLM(선택, 기본 none). 회사 규정상 Gemini(Chrome)만 허용되면 none 유지",
     "provider": "none",
     "allow_external": false,
     "endpoint": "http://10.0.0.10:8000/v1/chat/completions",

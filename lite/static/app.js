@@ -26,7 +26,7 @@ async function refreshStatus() {
   ST = await api("/api/status");
   $("#org").textContent = ST.org || "";
   const on = ST.online, color = on ? "#32d583" : "#f79009";
-  $("#mode").innerHTML = `<span class="dot" style="background:${color}"></span>${ST.mode} ${on ? "(외부 접속 허용)" : "(외부 접속 차단)"}<br><span class="small">LLM: ${ST.llm.enabled ? ST.llm.provider : "미사용"}</span>`;
+  $("#mode").innerHTML = `<span class="dot" style="background:${color}"></span>${on ? "온라인" : "오프라인"}<br><span class="small">AI: Gemini (Chrome)</span>`;
 }
 
 // ------------------------------------------------------------------ 라우팅
@@ -89,18 +89,19 @@ async function newCase() {
   go("cases", r.id);
 }
 
-// ------------------------------------------------------------------ 건별 대응
+// ------------------------------------------------------------------ 건별 대응 (① 사건자료 → ② 관련문서 → ③ 결과)
 async function cases(id) {
   if (!ST.stats) await refreshStatus();
   const cs = await api("/api/cases");
   id = id ? +id : (CUR.case || (cs.items[0] && cs.items[0].id));
-  $("#main").innerHTML = `<h1>건별 대응 <span class="small muted">민원·피소·가처분 1건 = 자료 업로드 → 요약 → 근거 매칭 → 대응방안</span></h1>
+  $("#main").innerHTML = `<h1>건별 대응</h1>
   <div class="split"><div class="card"><div class="row" style="margin-bottom:8px"><button id="nc">+ 새 건</button>
     <select id="flt" style="width:auto"><option value="">전체</option>${opts(ST.statuses)}</select></div>
-    <ul class="list" id="clist"></ul></div><div id="cdetail"></div></div>`;
+    <ul class="list" id="clist"></ul></div><div id="cdetail">${id ? "" : `<div class="card empty"><h2>새 건을 만들어 시작하세요</h2>
+    <p class="muted">① 민원·소송자료 올리기 → ② 공고문·적격심사기준·판례 올리기 → ③ 대응방안·Gemini 검토 → 엑셀로 저장</p></div>`}</div></div>`;
   const draw = f => $("#clist").innerHTML = cs.items.filter(c => !f || c.status === f).map(c => `
     <li data-id="${c.id}" class="${c.id === id ? "on" : ""}"><div>${esc(c.title)}</div>
-    <div class="small muted">${dday(c.due_date)} <span class="tag">${esc(c.kind)}</span><span class="tag blue">${esc(c.status)}</span> 자료 ${c.n_docs} · 자문 ${c.n_adv}</div></li>`).join("") || `<li class="muted">건이 없습니다</li>`;
+    <div class="small muted">${dday(c.due_date)} <span class="tag">${esc(c.kind)}</span><span class="tag blue">${esc(c.status)}</span></div></li>`).join("") || `<li class="muted">건이 없습니다</li>`;
   draw("");
   $("#flt").onchange = e => draw(e.target.value);
   $("#clist").onclick = e => { const li = e.target.closest("li[data-id]"); if (li) go("cases", li.dataset.id); };
@@ -108,90 +109,149 @@ async function cases(id) {
   if (id) caseDetail(id);
 }
 
+function docRow(d, unlink) {
+  const s = d.summary || {};
+  const meta = [s.result && `<span class="tag ${s.result.includes("인용") ? "red" : "green"}">${esc(s.result)}</span>`,
+    ...(s.issues || []).slice(0, 3).map(i => `<span class="tag">${esc(i)}</span>`)].filter(Boolean).join("");
+  return `<div class="doc"><div class="row"><span class="tag orange">${esc(d.category)}</span><b class="grow">${esc(d.title)}</b>${meta}
+    <a class="small" href="#library/${d.id}">원문</a><button class="x" data-${unlink ? "unlink" : "del"}="${d.id}" title="${unlink ? "이 건에서 연결 해제" : "삭제"}">✕</button></div>
+    <details><summary class="small muted">요약 보기</summary><pre class="sum">${esc(sumText(s))}</pre></details></div>`;
+}
+
 async function caseDetail(id) {
   CUR.case = id;
   const c = await api("/api/cases/" + id);
+  const done = [c.docs.length > 0, c.related.length > 0, c.advices.length > 0];
+  const lib = (await api("/api/docs")).items.filter(d => !d.case_id && !c.related.some(r => r.id === d.id));
   $("#cdetail").innerHTML = `
-  <div class="card"><div class="grid g3">
-    <div><label>건명</label><input id="f_title" value="${esc(c.title)}"></div>
-    <div><label>구분</label><select id="f_kind">${opts(ST.case_kinds, c.kind)}</select></div>
-    <div><label>상태</label><select id="f_status">${opts(ST.statuses, c.status)}</select></div>
-    <div><label>상대방(민원인·원고·채권자)</label><input id="f_party" value="${esc(c.party)}"></div>
-    <div><label>법원 / 사건번호</label><div class="row"><input id="f_court" value="${esc(c.court)}" style="flex:1"><input id="f_case_no" value="${esc(c.case_no)}" style="flex:1"></div></div>
-    <div><label>기한 (회신·답변서·심문기일)</label><input type="date" id="f_due_date" value="${esc(c.due_date)}"></div>
-  </div>
-  <label>쟁점 (자동 분류 + 직접 선택)</label><div class="row" id="f_issues">${ST.issues.map(i => `<label class="tag" style="cursor:pointer;margin:0"><input type="checkbox" value="${esc(i)}" ${c.issues.includes(i) ? "checked" : ""} style="width:auto;margin-right:3px">${esc(i)}</label>`).join("")}</div>
-  <label>메모 (사실관계·요구사항 요지)</label><textarea id="f_memo" style="min-height:60px">${esc(c.memo)}</textarea>
-  <div class="row" style="margin-top:10px"><button id="save">저장</button><button class="danger" id="del">건 삭제</button></div></div>
-
-  <div class="card"><h2>① 민원서·소장·신청서 업로드 → 자동 요약</h2>
-    <div class="row" style="margin-bottom:8px"><select id="ucat" style="width:auto">${opts(["(자동 판별)", ...ST.categories])}</select>
-    <label style="margin:0"><input type="checkbox" id="ullm" style="width:auto" ${ST.llm.enabled ? "" : "disabled"}> LLM 요약 추가</label>
-    <span class="small muted">개인정보(주민번호·연락처·계좌)는 저장 전 자동 마스킹</span></div>
-    <div class="drop" id="drop">파일을 끌어 놓거나 클릭 (HWPX·DOCX·TXT·PDF*·HWP*) — 여러 개 가능<input type="file" id="file" multiple hidden></div>
-    <details style="margin-top:8px"><summary class="small">텍스트 직접 붙여넣기</summary><textarea id="ptext" placeholder="민원 내용을 붙여넣기"></textarea><button class="ghost" id="pbtn">붙여넣기 등록</button></details>
-    <div id="docs">${c.docs.map(d => `<div class="hit"><div class="row"><span class="tag orange">${esc(d.category)}</span><b>${esc(d.title)}</b>
-      ${Object.keys(d.masked).length ? `<span class="tag red">마스킹 ${Object.entries(d.masked).map(([k, v]) => k + v).join(", ")}</span>` : ""}
-      <a class="small" href="#library/${d.id}">원문</a></div><pre class="sum">${esc(sumText(d.summary))}</pre></div>`).join("") || `<p class="muted small">아직 자료가 없습니다.</p>`}</div>
+  <div class="card"><div class="row">
+    <input id="f_title" class="title-in" value="${esc(c.title)}" placeholder="건명">
+    <select id="f_kind" style="width:auto">${opts(ST.case_kinds, c.kind)}</select>
+    <input type="date" id="f_due_date" value="${esc(c.due_date)}" style="width:auto" title="기한">
+    <select id="f_status" style="width:auto">${opts(ST.statuses, c.status)}</select>
+    <button id="save">저장</button></div>
+    <details style="margin-top:8px"><summary class="small muted">상세 정보 (상대방·사건번호·쟁점·메모) ${dday(c.due_date)}</summary>
+      <div class="grid g2"><div><label>상대방</label><input id="f_party" value="${esc(c.party)}"></div>
+      <div><label>법원 / 사건번호</label><div class="row"><input id="f_court" value="${esc(c.court)}" style="flex:1"><input id="f_case_no" value="${esc(c.case_no)}" style="flex:1"></div></div></div>
+      <label>쟁점 (자동 분류 + 직접 선택)</label><div class="row" id="f_issues">${ST.issues.map(i => `<label class="tag chk"><input type="checkbox" value="${esc(i)}" ${c.issues.includes(i) ? "checked" : ""}>${esc(i)}</label>`).join("")}</div>
+      <label>메모 (사실관계·요구사항 요지 — Gemini 프롬프트에도 들어감)</label><textarea id="f_memo" style="min-height:60px">${esc(c.memo)}</textarea>
+      <div class="row" style="margin-top:6px"><button class="danger" id="del">건 삭제</button></div></details>
+    <div class="steps">${["사건자료", "관련문서", "결과"].map((n, i) => `<a data-go="step${i + 1}" class="${done[i] ? "done" : ""}"><b>${done[i] ? "✓" : i + 1}</b>${n}</a>`).join("<span>›</span>")}</div>
   </div>
 
-  <div class="card"><h2>② 대응방안·자문 초안 생성</h2>
-    <p class="small muted">근거: 자료실의 판례·가처분결정 → 적격심사기준 → 법령 캐시 → (없으면, 온라인일 때) 법제처 국가계약법령·판례 검색 → 과거 자문</p>
-    <div class="row"><button id="adv">대응방안 생성</button>
-    <label style="margin:0"><input type="checkbox" id="allm" style="width:auto" ${ST.llm.enabled ? "" : "disabled"}> 검토의견을 LLM으로 작성 ${ST.llm.enabled ? "" : `<span class="muted">(${esc(ST.llm.reason || "")})</span>`}</label></div>
-    <div id="advlog" class="small muted"></div>
-    <ul class="list" id="advlist">${c.advices.map(a => `<li data-id="${a.id}">${esc(a.title)} <span class="small muted">${esc(a.created)} · ${esc(a.engine)}</span></li>`).join("")}</ul>
-    <div id="adved"></div></div>`;
+  <div class="card step" id="step1"><h2><b class="num">1</b> 사건자료 — 민원서·소장·신청서</h2>
+    <div class="drop" id="drop1">파일을 끌어 놓거나 클릭 · HWPX DOCX PDF TXT · 자동 요약 + 개인정보 마스킹<input type="file" id="file1" multiple hidden></div>
+    <details><summary class="small muted">텍스트 직접 붙여넣기</summary><textarea id="ptext" placeholder="민원 내용을 붙여넣기"></textarea><button class="ghost" id="pbtn">등록</button></details>
+    <div id="docs1">${c.docs.map(d => docRow(d)).join("")}</div></div>
 
+  <div class="card step" id="step2"><h2><b class="num">2</b> 관련문서 — 입찰공고문·적격심사기준·판례·사례DB(엑셀)</h2>
+    <div class="row" style="margin-bottom:8px"><span class="small muted">분류</span>
+      <div class="seg" id="cat2">${["(자동)", ...ST.related_categories.filter(x => x !== "기타")].map((x, i) => `<a class="${i ? "" : "on"}">${x}</a>`).join("")}</div></div>
+    <div class="drop" id="drop2">관련문서를 끌어 놓기 · 저장해 둔 <b>사례DB 엑셀</b>도 여기에 올리면 근거로 활용<input type="file" id="file2" multiple hidden></div>
+    ${lib.length ? `<div class="row" style="margin-top:8px"><select id="libsel" style="flex:1"><option value="">자료실에 있는 문서 연결하기 (${lib.length}건)</option>${lib.map(d => `<option value="${d.id}">[${esc(d.category)}] ${esc(d.title)}</option>`).join("")}</select><button class="ghost" id="libadd">연결</button></div>` : ""}
+    <div id="docs2">${c.related.map(d => docRow(d, true)).join("") || `<p class="small muted">올리지 않아도 자료실 전체에서 자동으로 찾지만, 이 건의 공고문·기준을 올리면 가장 먼저 근거로 씁니다.</p>`}</div></div>
+
+  <div class="card step" id="step3"><h2><b class="num">3</b> 결과 — 대응방안 · Gemini 검토 · 저장</h2>
+    <div class="row"><button id="adv" class="big">${c.advices.length ? "대응방안 다시 만들기" : "대응방안 만들기"}</button><span id="advlog" class="small muted"></span></div>
+    <div id="res" ${c.advices.length ? "" : "hidden"}>
+      <div class="tabs" id="rtabs"><a data-t="draft" class="on">대응방안 초안</a><a data-t="gem">Gemini 검토의견 ${c.ai_answer ? "✓" : ""}</a></div>
+      <div data-p="draft"><textarea class="editor" id="a_body"></textarea>
+        <div class="row" style="margin-top:6px"><button class="ghost" id="a_save">초안 수정 저장</button><span class="small muted" id="a_meta"></span></div></div>
+      <div data-p="gem" hidden>
+        <p class="small"><b>1.</b> 아래 프롬프트 확인 (당사자명은 원고A·채권자A 등으로 가명처리, 연락처 등 마스킹) →
+          <b>2.</b> 복사 + Gemini 열기 → 입력창에 Ctrl+V → <b>3.</b> Gemini 답변을 아래 칸에 붙여넣고 저장</p>
+        <textarea id="g_prompt" style="min-height:160px">${esc(c.ai_prompt)}</textarea>
+        <div class="row" style="margin:6px 0 12px">${Object.entries(ST.gemini_urls || {}).map(([k, u]) => `<button class="gem" data-url="${esc(u)}">프롬프트 복사 + ${esc(k)} 열기</button>`).join("")}</div>
+        <label>Gemini 답변 붙여넣기</label><textarea id="g_ans" style="min-height:180px" placeholder="Gemini 답변을 여기에 붙여넣기">${esc(c.ai_answer)}</textarea>
+        <div class="row" style="margin-top:6px"><button id="g_save">답변 저장</button></div></div>
+    </div>
+    <div class="savebar"><button id="x_xlsx" class="big" ${c.advices.length ? "" : "disabled"}>💾 엑셀 사례DB로 저장하기</button>
+      <button id="x_docx" class="ghost" ${c.advices.length ? "" : "disabled"}>Word로 저장</button>
+      <span class="small muted">엑셀 = 개요 · 1_사건자료 · 2_관련문서 · 3_대응방안 시트. 다음 건의 ②단계에 올리면 과거 사례로 활용됩니다.</span></div>
+  </div>`;
+
+  const reload = () => caseDetail(id);
+  document.querySelectorAll(".steps a").forEach(a => a.onclick = () => $("#" + a.dataset.go).scrollIntoView({behavior: "smooth"}));
   $("#save").onclick = async () => {
     const b = {};
     ["title", "kind", "status", "party", "court", "case_no", "due_date", "memo"].forEach(k => b[k] = $("#f_" + k).value);
     b.issues = [...document.querySelectorAll("#f_issues input:checked")].map(x => x.value);
     await api("/api/cases/" + id, "PUT", b); toast("저장했습니다"); cases(id);
   };
-  $("#del").onclick = async () => { if (!confirm("이 건과 첨부 자료·자문을 삭제할까요?")) return; await api("/api/cases/" + id, "DELETE"); CUR.case = null; cases(); };
-  const up = async files => {
+  $("#del").onclick = async () => { if (!confirm("이 건과 사건자료·대응방안을 삭제할까요? (관련문서는 자료실에 남습니다)")) return; await api("/api/cases/" + id, "DELETE"); CUR.case = null; cases(); };
+  const upload = (role, catFn) => async files => {
     for (const f of files) {
       toast("처리 중: " + f.name, 60000);
-      const cat = $("#ucat").value.startsWith("(") ? "" : $("#ucat").value;
       try {
-        const r = await api("/api/upload", "POST", {filename: f.name, data: await fileB64(f), category: cat, case_id: id, use_llm: $("#ullm").checked});
-        toast(r.ok ? (r.duplicate ? "이미 등록된 자료(연결만 함): " : "등록: ") + f.name : "실패: " + r.error);
+        const r = await api("/api/upload", "POST", {filename: f.name, data: await fileB64(f), category: catFn(), case_id: id, role});
+        toast(r.ok ? (r.duplicate ? "이미 있는 문서 — 연결함: " : "등록: ") + f.name + (r.category ? ` [${r.category}]` : "") : "실패: " + r.error);
       } catch (e) { toast("실패: " + e.message); }
     }
-    caseDetail(id);
+    reload();
   };
-  dropzone($("#drop"), $("#file"), up);
+  dropzone($("#drop1"), $("#file1"), upload("사건", () => ""));
+  document.querySelectorAll("#cat2 a").forEach(a => a.onclick = () => { document.querySelectorAll("#cat2 a").forEach(x => x.classList.remove("on")); a.classList.add("on"); });
+  dropzone($("#drop2"), $("#file2"), upload("관련", () => { const v = $("#cat2 a.on").textContent; return v.startsWith("(") ? "" : v; }));
   $("#pbtn").onclick = async () => {
     const t = $("#ptext").value.trim(); if (!t) return;
-    const r = await api("/api/upload", "POST", {filename: "붙여넣기_" + Date.now() + ".txt", text: t, category: $("#ucat").value.startsWith("(") ? "민원" : $("#ucat").value, case_id: id});
-    toast(r.ok ? "등록했습니다" : r.error); caseDetail(id);
+    const r = await api("/api/upload", "POST", {filename: "붙여넣기_" + Date.now() + ".txt", text: t, category: "민원", case_id: id, role: "사건"});
+    toast(r.ok ? "등록했습니다" : r.error); reload();
   };
+  if ($("#libadd")) $("#libadd").onclick = async () => { const v = $("#libsel").value; if (!v) return; await api(`/api/cases/${id}/link`, "POST", {doc_id: +v}); reload(); };
+  $("#cdetail").onclick = async e => {
+    const b = e.target.closest("button.x"); if (!b) return;
+    if (b.dataset.unlink) { await api(`/api/cases/${id}/link`, "POST", {doc_id: +b.dataset.unlink, on: false}); reload(); }
+    else if (b.dataset.del && confirm("이 사건자료를 삭제할까요?")) { await api("/api/docs/" + b.dataset.del, "DELETE"); reload(); }
+  };
+  const tab = t => { CUR.tab = t; document.querySelectorAll("#rtabs a").forEach(a => a.classList.toggle("on", a.dataset.t === t)); document.querySelectorAll("#res [data-p]").forEach(p => p.hidden = p.dataset.p !== t); };
+  document.querySelectorAll("#rtabs a").forEach(a => a.onclick = () => tab(a.dataset.t));
   $("#adv").onclick = async e => {
     e.target.disabled = true; $("#advlog").textContent = "근거 검색·조립 중…";
     try {
-      const r = await api(`/api/cases/${id}/advise`, "POST", {use_llm: $("#allm").checked});
-      $("#advlog").innerHTML = r.log.map(esc).join("<br>");
-      await caseDetail(id); openAdvice(r.advice_id);
-    } catch (err) { $("#advlog").textContent = "실패: " + err.message; } finally { e.target.disabled = false; }
+      const r = await api(`/api/cases/${id}/advise`, "POST", {});
+      CUR.tab = "draft"; await reload();
+      $("#advlog").innerHTML = r.log.map(esc).join(" · ") || "완료 — 초안을 확인하고 Gemini 검토 탭으로 이동하세요";
+      $("#step3").scrollIntoView();
+    } catch (err) { $("#advlog").textContent = "실패: " + err.message; e.target.disabled = false; }
   };
-  $("#advlist").onclick = e => { const li = e.target.closest("li[data-id]"); if (li) openAdvice(+li.dataset.id); };
-  if (CUR.advice && c.advices.some(a => a.id === CUR.advice)) openAdvice(CUR.advice);
+  if (c.advices.length) {
+    const a = await api("/api/advices/" + c.advices[0].id);
+    $("#a_body").value = a.body; $("#a_meta").textContent = `${a.created} 생성 · 직접 고쳐도 됩니다`;
+    $("#a_save").onclick = async () => { await api("/api/advices/" + a.id, "PUT", {body: $("#a_body").value}); toast("저장했습니다"); };
+    $("#x_docx").onclick = () => saveAs(`/api/advices/${a.id}/export?fmt=docx`, "Word 문서", {"application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"]});
+  }
+  document.querySelectorAll("button.gem").forEach(b => b.onclick = async () => {
+    await api("/api/cases/" + id, "PUT", {ai_prompt: $("#g_prompt").value});
+    try { await navigator.clipboard.writeText($("#g_prompt").value); toast("프롬프트를 복사했습니다 — Gemini 입력창에 Ctrl+V"); }
+    catch (e) { $("#g_prompt").select(); toast("자동 복사가 막혀 있습니다. 선택된 글을 Ctrl+C 하세요"); }
+    window.open(b.dataset.url, "_blank", "noopener");
+  });
+  $("#g_save").onclick = async () => { await api("/api/cases/" + id, "PUT", {ai_answer: $("#g_ans").value, ai_prompt: $("#g_prompt").value}); toast("Gemini 답변을 저장했습니다"); CUR.tab = "gem"; reload(); };
+  $("#x_xlsx").onclick = () => saveAs(`/api/cases/${id}/xlsx`, "엑셀 사례DB", {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]});
+  if (CUR.tab && c.advices.length) tab(CUR.tab);
 }
 
-async function openAdvice(aid) {
-  CUR.advice = aid;
-  document.querySelectorAll("#advlist li").forEach(li => li.classList.toggle("on", +li.dataset.id === aid));
-  const a = await api("/api/advices/" + aid);
-  $("#adved").innerHTML = `<label>제목</label><input id="a_title" value="${esc(a.title)}">
-    <label>본문 (Markdown — 수정 후 저장하면 다음 건 검색에 반영)</label><textarea class="editor" id="a_body">${esc(a.body)}</textarea>
-    <div class="row" style="margin-top:8px"><button id="a_save">저장</button>
-    <a class="btn" href="/api/advices/${aid}/export?fmt=docx">Word(.docx) 받기</a>
-    <a class="btn" style="background:#475467" href="/api/advices/${aid}/export?fmt=md">.md 받기</a>
-    <button class="ghost" id="a_copy">복사</button><button class="danger" id="a_del">삭제</button></div>`;
-  $("#a_save").onclick = async () => { await api("/api/advices/" + aid, "PUT", {title: $("#a_title").value, body: $("#a_body").value}); toast("저장했습니다"); };
-  $("#a_copy").onclick = () => { navigator.clipboard.writeText($("#a_body").value); toast("복사했습니다"); };
-  $("#a_del").onclick = async () => { if (!confirm("삭제할까요?")) return; await api("/api/advices/" + aid, "DELETE"); CUR.advice = null; caseDetail(CUR.case); };
+// 저장 위치를 직접 고르는 저장 (Chrome: 파일 저장 대화상자 / 그 외: 다운로드 폴더)
+async function saveAs(url, desc, accept) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    const cd = r.headers.get("Content-Disposition") || "";
+    const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/) || [])[1] || "download");
+    const blob = await r.blob();
+    let h = null;
+    if (window.showSaveFilePicker) {
+      try { h = await showSaveFilePicker({suggestedName: name, types: [{description: desc, accept}]}); }
+      catch (e) { if (e.name === "AbortError") return; h = null; }  // 대화상자 차단 시 다운로드로 대체
+    }
+    if (h) {
+      const w = await h.createWritable(); await w.write(blob); await w.close();
+      toast("저장했습니다: " + h.name);
+    } else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast("다운로드 폴더에 저장: " + name);
+    }
+  } catch (e) { if (e.name !== "AbortError") toast("저장 실패: " + e.message); }
 }
 
 function sumText(s) {
@@ -223,10 +283,9 @@ async function library(docId) {
   if (docId) return docView(+docId);
   const tab = library._tab || "";
   const r = await api("/api/docs" + (tab ? "?category=" + encodeURIComponent(tab) : ""));
-  $("#main").innerHTML = `<h1>자료실 <span class="small muted">판례·가처분 결정·적격심사기준·공고문을 쌓아두면 모든 건의 근거로 자동 매칭</span></h1>
-  <div class="card"><div class="row" style="margin-bottom:8px"><b>업로드 분류</b><select id="lcat" style="width:auto">${opts(["판례", "가처분결정", "적격심사기준", "기타"], "판례")}</select>
-    <label style="margin:0"><input type="checkbox" id="lllm" style="width:auto" ${ST.llm.enabled ? "" : "disabled"}> LLM 요약 추가</label></div>
-    <div class="drop" id="ldrop">결정문·판결문·적격심사 세부기준·입찰공고문 파일을 끌어 놓기</div><input type="file" id="lfile" multiple hidden></div>
+  $("#main").innerHTML = `<h1>자료실 <span class="small muted">공고문·적격심사기준·판례·사례DB를 쌓아두면 모든 건의 근거로 자동 매칭</span></h1>
+  <div class="card"><div class="row" style="margin-bottom:8px"><b>업로드 분류</b><select id="lcat" style="width:auto">${opts(ST.related_categories, "판례")}</select></div>
+    <div class="drop" id="ldrop">입찰공고문·적격심사기준·판결문·결정문·사례DB 엑셀을 끌어 놓기</div><input type="file" id="lfile" multiple hidden></div>
   <div class="card"><div class="tabs">${["", ...ST.categories].map(c => `<a data-c="${esc(c)}" class="${c === tab ? "on" : ""}">${c || "전체"}</a>`).join("")}</div>
   <table><tr><th>분류</th><th>제목</th><th>사건/결과</th><th>쟁점</th><th>등록</th></tr>
   ${r.items.map(d => `<tr style="cursor:pointer" onclick="go('library',${d.id})"><td><span class="tag orange">${esc(d.category)}</span></td><td>${esc(d.title)}${d.case_id ? ` <span class="tag">건#${d.case_id}</span>` : ""}</td>
@@ -237,7 +296,7 @@ async function library(docId) {
     for (const f of files) {
       toast("처리 중: " + f.name, 60000);
       try {
-        const x = await api("/api/upload", "POST", {filename: f.name, data: await fileB64(f), category: $("#lcat").value, use_llm: $("#lllm").checked});
+        const x = await api("/api/upload", "POST", {filename: f.name, data: await fileB64(f), category: $("#lcat").value, role: "관련"});
         toast(x.ok ? (x.duplicate ? "이미 있음: " : "등록: ") + f.name : "실패: " + x.error);
       } catch (e) { toast("실패: " + e.message); }
     }
@@ -287,35 +346,30 @@ async function search(q) {
 async function settings() {
   await refreshStatus();
   const s = await api("/api/settings"), laws = await api("/api/laws");
+  const g = s.gemini_urls || {};
   $("#main").innerHTML = `<h1>설정·데이터</h1>
-  <div class="grid g2"><div class="card"><h2>이 PC 설정</h2>
+  <div class="grid g2"><div class="card"><h2>기본 설정</h2>
     <label>기관명</label><input id="s_org" value="${esc(s.org_name || "")}">
-    <label>운영 모드</label><select id="s_mode">${["offline", "online", "auto"].map(m => `<option ${m === s.mode ? "selected" : ""} value="${m}">${{offline: "offline — 내부망(외부 접속 없음)", online: "online — 외부망", auto: "auto — 접속되면 online"}[m]}</option>`).join("")}</select>
-    <label>법제처 Open API 인증ID (OC) — 외부망 PC만</label><input id="s_oc" value="${esc(s.law_oc || "")}" placeholder="open.law.go.kr 가입 이메일 @ 앞부분">
-    <label>피드 주소 (GitHub Pages)</label><input id="s_feed" value="${esc(s.feed_base_url || "")}" placeholder="https://계정.github.io/저장소">
-    <label>LLM</label><div class="row"><select id="s_llm" style="width:auto">${["none", "internal", "claude"].map(p => `<option ${p === s.llm.provider ? "selected" : ""}>${p}</option>`).join("")}</select>
-      <label class="small" style="margin:0"><input type="checkbox" id="s_ext" style="width:auto" ${s.llm.allow_external ? "checked" : ""}> 외부 LLM 전송 허용(외부망·마스킹 후)</label></div>
-    <label>사내 LLM 엔드포인트 / 모델</label><div class="row"><input id="s_ep" value="${esc(s.llm.endpoint || "")}" style="flex:2"><input id="s_model" value="${esc(s.llm.model || "")}" style="flex:1" placeholder="모델명"></div>
-    <div class="row" style="margin-top:10px"><button id="s_save">저장</button><span class="small muted">PC별 config/settings.json 에 저장(깃 제외)</span></div></div>
-
-  <div class="card"><h2>최신 법령·판례 데이터</h2>
-    <p class="small">① <b>온라인</b>: GitHub Pages 의 피드·법령 번들 받기 <button class="ghost" id="pull">피드 받기</button></p>
-    <p class="small">② <b>온라인 + OC</b>: 법제처에서 직접 핵심 법령 조문 받기 <button class="ghost" id="lf">법령 받기</button></p>
-    <p class="small">③ <b>내부망</b>: 외부망에서 받은 <code>feed.json</code> / <code>laws.json</code> 반입 <button class="ghost" id="imp">파일 반입</button><input type="file" id="impf" accept=".json" multiple hidden></p>
+    <label>법제처 Open API 인증ID (OC) — 판례·조문 실시간 검색용</label><input id="s_oc" value="${esc(s.law_oc || "")}" placeholder="open.law.go.kr 가입 이메일 @ 앞부분">
+    <label>법령·판례 피드 주소 (GitHub Pages)</label><input id="s_feed" value="${esc(s.feed_base_url || "")}" placeholder="https://isk2026.github.io/lawdesk-lite">
+    <label>Gemini 주소 (③단계 버튼)</label><input id="s_gem" value="${esc(g["Gemini"] || "")}">
+    <label>Google AI 모드 주소</label><input id="s_aim" value="${esc(g["Google AI 모드"] || "")}">
+    <div class="row" style="margin-top:10px"><button id="s_save">저장</button><span class="small muted">이 PC의 config/settings.json 에 저장 (GitHub 에 안 올라감)</span></div></div>
+  <div class="card"><h2>법령·판례 데이터</h2>
+    <p class="small">피드 받기 — GitHub Pages 의 최신 법령 링크·판례 목록 <button class="ghost" id="pull">피드 받기</button></p>
+    <p class="small">법령 받기 — 법제처에서 국가계약법령 전 조문 (OC 필요) <button class="ghost" id="lf">법령 받기</button></p>
     <div id="dl" class="small muted"></div>
     <h3>법령 캐시</h3><table>${laws.laws.map(l => `<tr><td>${esc(l.law)}</td><td>${l.n}조</td><td class="small muted">시행 ${esc(l.effective || "")}</td></tr>`).join("") || `<tr><td class="muted">없음</td></tr>`}</table>
-    <h3>DB 백업</h3><p class="small">자료는 <code>data/lite.sqlite3</code> 한 파일에 쌓입니다. <button class="ghost" id="bk">지금 백업</button></p></div></div>`;
+    <h3>DB 백업</h3><p class="small">앱 내부 DB(<code>data/lite.sqlite3</code>) 백업 <button class="ghost" id="bk">지금 백업</button></p></div></div>`;
   $("#s_save").onclick = async () => {
-    await api("/api/settings", "POST", {org_name: $("#s_org").value, mode: $("#s_mode").value, law_oc: $("#s_oc").value, feed_base_url: $("#s_feed").value.trim(),
-      llm: {provider: $("#s_llm").value, allow_external: $("#s_ext").checked, endpoint: $("#s_ep").value, model: $("#s_model").value}});
+    await api("/api/settings", "POST", {org_name: $("#s_org").value, law_oc: $("#s_oc").value, feed_base_url: $("#s_feed").value.trim(),
+      gemini_urls: {"Gemini": $("#s_gem").value.trim(), "Google AI 모드": $("#s_aim").value.trim()}});
     toast("저장했습니다"); settings();
   };
   const busy = async (btn, fn) => { btn.disabled = true; $("#dl").textContent = "처리 중…"; try { $("#dl").textContent = JSON.stringify(await fn()); } catch (e) { $("#dl").textContent = "실패: " + e.message; } btn.disabled = false; };
   $("#pull").onclick = e => busy(e.target, () => api("/api/feed/pull", "POST", {}));
   $("#lf").onclick = e => busy(e.target, () => api("/api/laws/fetch", "POST", {with_feed: true}));
   $("#bk").onclick = e => busy(e.target, () => api("/api/backup", "POST", {}));
-  $("#imp").onclick = () => $("#impf").click();
-  $("#impf").onchange = async () => { for (const f of $("#impf").files) await busy($("#imp"), async () => api("/api/import", "POST", {data: await fileB64(f)})); };
 }
 
 // 시작

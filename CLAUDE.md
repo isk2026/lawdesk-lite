@@ -1,13 +1,14 @@
 # LawDesk Lite — Claude Code 작업 지침
 
-공기업 계약부서용 건(case)별 법률 대응 경량 대시보드. 상위 버전은 `../Law-advice`(LawDesk). **망분리 내부망에서 동작**해야 한다.
+공기업 계약부서용 건(case)별 법률 대응 경량 대시보드. 상위 버전은 `../Law-advice`(LawDesk). 외부망(인터넷) PC 전용. 흐름: ① 사건자료 → ② 관련문서 → ③ 결과(대응방안·Gemini·엑셀 사례DB).
 
 ## 반드시 지킬 제약
 - `lite/`, `tools/` 는 **Python 표준 라이브러리만**. 선택 기능은 `try: import` + 친절한 오류(parsers.py 의 pypdf/olefile, llm.py 의 anthropic).
 - 화면(`lite/static/`)은 순수 HTML/CSS/JS. CDN·외부 폰트·외부 스크립트 금지.
 - 외부 호출은 `config.is_online()` 확인 후 `LawClient`(법제처) 또는 `lawdata.pull_online`(피드)만. offline 모드에서는 어떤 외부 접속도 하지 않는다.
 - 업무자료(`data/`)와 `config/settings.json` 은 절대 커밋 금지. `site/` 에는 공개 법령·판례 정보만.
-- LLM 전송 전 `privacy.mask()` 필수. 외부 LLM(claude)은 online + `allow_external` 일 때만.
+- AI 는 회사 규정상 Chrome 의 Gemini 만: 앱은 API 호출 없이 프롬프트를 만들고(`advise.gemini_prompt`, 당사자 가명처리·연락처 삭제) 사용자가 붙여넣은 답변을 `cases.ai_answer` 에 저장한다. 외부 LLM API 연동을 새로 만들지 말 것.
+- 엑셀 사례DB 형식(`advise.case_workbook`, 시트: 개요/1_사건자료/2_관련문서/3_대응방안/_meta)을 바꾸면 재업로드 인식(`xlsx.is_case_db`)과 selftest 도 맞출 것.
 - 법령 조문 번호·판례 사건번호를 근거 없이 코드·설정·시드에 넣지 말 것(playbook.json 은 조문 번호 없이 작성).
 - 서버 POST/PUT 은 `X-Requested-With: lite` 헤더 필요(CSRF), Host 는 localhost 만(DNS 리바인딩).
 
