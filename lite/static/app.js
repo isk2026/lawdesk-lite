@@ -116,7 +116,7 @@ function docRow(d, unlink) {
   const meta = [s.result && `<span class="tag ${s.result.includes("인용") ? "red" : "green"}">${esc(s.result)}</span>`,
     ...(s.issues || []).slice(0, 3).map(i => `<span class="tag">${esc(i)}</span>`)].filter(Boolean).join("");
   return `<div class="doc"><div class="row"><span class="tag orange">${esc(d.category)}</span><b class="grow">${esc(d.title)}</b>${meta}
-    <a class="small" href="#library/${d.id}">원문</a><button class="x" data-${unlink ? "unlink" : "del"}="${d.id}" title="${unlink ? "이 건에서 연결 해제" : "삭제"}">✕</button></div>
+    <a class="small" href="#library/${d.id}">원문</a><button class="x" data-${unlink ? "unlink" : "del"}="${d.id}" title="${unlink ? "이 건에서 연결 해제(자료실에는 남음)" : "이 사건자료 삭제"}">${unlink ? "연결 해제" : "삭제"}</button></div>
     <details><summary class="small muted">요약 보기</summary><pre class="sum">${esc(sumText(s))}</pre></details></div>`;
 }
 
@@ -131,19 +131,18 @@ async function caseDetail(id) {
     <select id="f_kind" style="width:auto">${opts(ST.case_kinds, c.kind)}</select>
     <input type="date" id="f_due_date" value="${esc(c.due_date)}" style="width:auto" title="기한">
     <select id="f_status" style="width:auto">${opts(ST.statuses, c.status)}</select>
-    <button id="save">저장</button></div>
+    <button id="save">저장</button><button class="danger" id="del" title="이 건 삭제">🗑 건 삭제</button></div>
     <details style="margin-top:8px"><summary class="small muted">상세 정보 (상대방·사건번호·쟁점·메모) ${dday(c.due_date)}</summary>
       <div class="grid g2"><div><label>상대방</label><input id="f_party" value="${esc(c.party)}"></div>
       <div><label>법원 / 사건번호</label><div class="row"><input id="f_court" value="${esc(c.court)}" style="flex:1"><input id="f_case_no" value="${esc(c.case_no)}" style="flex:1"></div></div></div>
       <label>쟁점 (자동 분류 + 직접 선택)</label><div class="row" id="f_issues">${ST.issues.map(i => `<label class="tag chk"><input type="checkbox" value="${esc(i)}" ${c.issues.includes(i) ? "checked" : ""}>${esc(i)}</label>`).join("")}</div>
-      <label>메모 (사실관계·요구사항 요지 — Gemini 프롬프트에도 들어감)</label><textarea id="f_memo" style="min-height:60px">${esc(c.memo)}</textarea>
-      <div class="row" style="margin-top:6px"><button class="danger" id="del">건 삭제</button></div></details>
+      <label>메모 (사실관계·요구사항 요지 — Gemini 프롬프트에도 들어감)</label><textarea id="f_memo" style="min-height:60px">${esc(c.memo)}</textarea></details>
     <div class="steps">${["사건자료", "관련문서", "결과"].map((n, i) => `<a data-go="step${i + 1}" class="${done[i] ? "done" : ""}"><b>${done[i] ? "✓" : i + 1}</b>${n}</a>`).join("<span>›</span>")}</div>
   </div>
 
   <div class="card step" id="step1"><h2><b class="num">1</b> 사건자료 — 민원서·소장·신청서</h2>
     <div class="drop" id="drop1">파일을 끌어 놓거나 클릭 · HWPX DOCX PDF TXT · 자동 요약 + 개인정보 마스킹<input type="file" id="file1" multiple hidden></div>
-    <details><summary class="small muted">텍스트 직접 붙여넣기</summary><textarea id="ptext" placeholder="민원 내용을 붙여넣기"></textarea><button class="ghost" id="pbtn">등록</button></details>
+    <details id="pdet"><summary class="small muted">텍스트 직접 붙여넣기 (PDF·HWP·이메일 내용)</summary><textarea id="ptext" placeholder="민원 내용을 붙여넣은 뒤 [사건자료로 등록]을 누르세요"></textarea><div class="row"><button id="pbtn">사건자료로 등록</button><span class="small muted" id="pnote"></span></div></details>
     <div id="docs1">${c.docs.map(d => docRow(d)).join("")}</div></div>
 
   <div class="card step" id="step2"><h2><b class="num">2</b> 관련문서 — 입찰공고문·적격심사기준·판례·사례DB(엑셀)</h2>
@@ -173,6 +172,15 @@ async function caseDetail(id) {
   </div>`;
 
   const reload = () => caseDetail(id);
+  CUR.drafts = CUR.drafts || {};
+  if (CUR.drafts[id]) { $("#ptext").value = CUR.drafts[id]; $("#pdet").open = true; $("#pnote").textContent = "⚠ 아직 등록 전입니다"; }
+  $("#ptext").oninput = () => { CUR.drafts[id] = $("#ptext").value; $("#pnote").textContent = $("#ptext").value.trim() ? "⚠ 아직 등록 전입니다" : ""; };
+  const savePaste = async () => {
+    const t = $("#ptext").value.trim(); if (!t) return null;
+    const r = await api("/api/upload", "POST", {filename: "붙여넣기_" + Date.now() + ".txt", text: t, category: "", case_id: id, role: "사건"});
+    if (r.ok) delete CUR.drafts[id];
+    return r;
+  };
   document.querySelectorAll(".steps a").forEach(a => a.onclick = () => $("#" + a.dataset.go).scrollIntoView({behavior: "smooth"}));
   $("#save").onclick = async () => {
     const b = {};
@@ -180,8 +188,10 @@ async function caseDetail(id) {
     b.issues = [...document.querySelectorAll("#f_issues input:checked")].map(x => x.value);
     await api("/api/cases/" + id, "PUT", b); toast("저장했습니다"); cases(id);
   };
-  $("#del").onclick = async () => { if (!confirm("이 건과 사건자료·대응방안을 삭제할까요? (관련문서는 자료실에 남습니다)")) return; await api("/api/cases/" + id, "DELETE"); CUR.case = null; cases(); };
+  $("#del").onclick = async () => { if (!confirm(`「${c.title}」 건을 삭제할까요?\n사건자료·대응방안이 함께 지워지고 되돌릴 수 없습니다. (관련문서는 자료실에 남습니다)`)) return; delete CUR.drafts[id]; await api("/api/cases/" + id, "DELETE"); CUR.case = null; cases(); };
   const upload = (role, catFn) => async files => {
+    const pr = await savePaste().catch(e => ({ok: false, error: e.message}));  // 붙여넣고 등록 안 한 내용 먼저 등록
+    if (pr) toast(pr.ok ? "붙여넣은 사건자료를 먼저 등록했습니다" : "붙여넣기 등록 실패: " + pr.error);
     for (const f of files) {
       toast("처리 중: " + f.name, 60000);
       try {
@@ -195,9 +205,8 @@ async function caseDetail(id) {
   document.querySelectorAll("#cat2 a").forEach(a => a.onclick = () => { document.querySelectorAll("#cat2 a").forEach(x => x.classList.remove("on")); a.classList.add("on"); });
   dropzone($("#drop2"), $("#file2"), upload("관련", () => { const v = $("#cat2 a.on").textContent; return v.startsWith("(") ? "" : v; }));
   $("#pbtn").onclick = async () => {
-    const t = $("#ptext").value.trim(); if (!t) return;
-    const r = await api("/api/upload", "POST", {filename: "붙여넣기_" + Date.now() + ".txt", text: t, category: "민원", case_id: id, role: "사건"});
-    toast(r.ok ? "등록했습니다" : r.error); reload();
+    const r = await savePaste(); if (!r) return toast("붙여넣은 내용이 없습니다");
+    toast(r.ok ? (r.duplicate ? "이미 등록된 내용입니다" : "사건자료로 등록했습니다") : r.error); reload();
   };
   if ($("#libadd")) $("#libadd").onclick = async () => { const v = $("#libsel").value; if (!v) return; await api(`/api/cases/${id}/link`, "POST", {doc_id: +v}); reload(); };
   $("#cdetail").onclick = async e => {
@@ -378,5 +387,7 @@ async function settings() {
 }
 
 // 시작
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => e.preventDefault());
 window.addEventListener("hashchange", render);
 refreshStatus().then(render);
