@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>LawDesk Lite</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="nav">
+  <div class="brand">LawDesk <b>Lite</b><small id="org"></small></div>
+  <a data-view="home" class="on">대시보드</a>
+  <a data-view="cases">건별 대응</a>
+  <a data-view="library">자료실</a>
+  <a data-view="search">검색</a>
+  <a data-view="settings">설정·데이터</a>
+  <div class="mode" id="mode" title="자료 저장 위치"></div>
+</aside>
+<main id="main"><div class="card">불러오는 중…</div></main>
+<div id="toast"></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

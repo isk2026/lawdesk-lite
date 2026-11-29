@@ -34,7 +34,7 @@ def page(feed):
 <title>계약 법령·판례 피드</title><style>body{font-family:"맑은 고딕",sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#1d2330}
 table{border-collapse:collapse;width:100%%}td,th{border-bottom:1px solid #e3e6eb;padding:6px 8px;text-align:left;font-size:14px}
 th{color:#667085}a{color:#1f4fa8}small{color:#667085}</style></head><body>
-<h1>국가계약 법령·판례 피드</h1><small>갱신 %s · 출처: 국가법령정보센터(법제처) · 데이터: <a href="feed.json">feed.json</a> / <a href="laws.json">laws.json</a></small>
+<h1>국가계약 법령·판례 피드</h1><p><a href="app/" style="font-size:16px"><b>▶ LawDesk Lite 웹앱 열기</b></a> <small>(자료는 각 PC의 Chrome 안에만 저장)</small></p><small>갱신 %s · 출처: 국가법령정보센터(법제처) · 데이터: <a href="feed.json">feed.json</a> / <a href="laws.json">laws.json</a></small>
 <table><tr><th>구분</th><th>분류</th><th>제목</th><th>시행일/선고일</th></tr>%s</table></body></html>""" % (
         html.escape(feed["generated"]), "".join(rows))
 

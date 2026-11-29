@@ -4,6 +4,9 @@
 # LAW_OC 가 없으면 법령 '링크'만 있는 피드를 만든다. 회사 자료는 이 워크플로에 절대 포함되지 않는다.
 name: law-feed
 on:
+  push:
+    branches: [main]
+    paths: ["web/**", "config/watch.json", "config/playbook.json", "tools/build_web.py", ".github/workflows/feed.yml"]
   schedule:
     - cron: "0 22 * * *"   # UTC 22:00 = KST 07:00
   workflow_dispatch:
@@ -29,6 +32,8 @@ jobs:
           PYTHONIOENCODING: utf-8
           TZ: Asia/Seoul
         run: python tools/update_feed.py
+      - name: Build web app
+        run: python tools/build_web.py site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
